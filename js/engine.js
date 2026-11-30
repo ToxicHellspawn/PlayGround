@@ -1,7 +1,7 @@
 // The rules engine: turn structure, mana, stack, combat, and common card effects.
 
 import { analyzeCard, requirementsFor } from './effects.js';
-import { commanderCardList, deckCardList, getDemoDeck } from './decks.js';
+import { commanderCardList, deckCardList, getDemoDeck, withAutoCommander } from './decks.js';
 import {
   cardType, isCreatureCard, isInstantCard, isLandCard, isPermanentCard, isSorceryCard,
   manaValue, numberFromWord, parseManaCost, parsePower, shuffle, uid,
@@ -1940,11 +1940,12 @@ export class Game {
 }
 
 export function createGameState(config) {
+  const decks = config.players.map((configPlayer) => withAutoCommander(configPlayer.deck, config.carddb));
+  const startingLife = config.startingLife === 'auto'
+    ? (decks.some((deck) => (deck?.commander || []).length) ? 40 : 20)
+    : Number(config.startingLife) || 20;
   const players = config.players.map((configPlayer, index) => {
-    const deck = configPlayer.deck;
-    const startingLife = config.startingLife === 'auto'
-      ? (config.players.some((p) => (p.deck?.commander || []).length) ? 40 : 20)
-      : Number(config.startingLife) || 20;
+    const deck = decks[index];
     return {
       id: index,
       name: configPlayer.name || `Player ${index + 1}`,
@@ -1999,7 +2000,7 @@ export function createGameState(config) {
   };
   const game = new Game(state, {});
   for (let index = 0; index < players.length; index += 1) {
-    const deck = config.players[index].deck;
+    const deck = decks[index];
     const mainCards = deckCardList(deck, config.carddb);
     for (const entry of mainCards) game.createInstance(index, entry.card, 'library');
     for (const entry of commanderCardList(deck, config.carddb)) {
@@ -2018,7 +2019,7 @@ export async function createDemoState(carddb) {
       { name: 'You', deck: getDemoDeck('crimson-rush'), mat: 'mat-obsidian', sleeve: 'sleeve-midnight', color: '#e2776b' },
       { name: 'Rival', deck: getDemoDeck('verdant-pact'), mat: 'mat-grove', sleeve: 'sleeve-verdant', color: '#83c99a' },
     ],
-    startingLife: 20,
+    startingLife: 40,
     settings: { autoTap: true, revealHands: false },
     carddb,
   };
@@ -2074,9 +2075,9 @@ export async function createDemoState(carddb) {
   put(1, 'Grizzly Bears', 'hand');
 
   state.players[0].landsPlayed = 0;
-  state.players[1].life = 18;
-  game.log('A demo match is in progress. It is your third turn.', { type: 'system' });
-  game.log('Rival is at 18 life with a Grizzly Bears and Llanowar Elves in play.', { type: 'system' });
+  state.players[1].life = 38;
+  game.log('A commander demo match is in progress. It is your third turn.', { type: 'system' });
+  game.log('Rival is at 38 life with a Grizzly Bears and Llanowar Elves in play.', { type: 'system' });
   game.log('Tap lands to pay for spells. Click any card to see its actions.', { type: 'system' });
   game.notify();
   return state;

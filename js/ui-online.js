@@ -3,7 +3,7 @@
 import { OnlineSession, roomFromUrl } from './net.js';
 import { $, esc } from './util.js';
 import { icon } from './icons.js';
-import { DEMO_DECKS, getDemoDeck } from './decks.js';
+import { DEMO_DECKS, getDemoDeck, withAutoCommander } from './decks.js';
 import { Game } from './engine.js';
 import { UI } from './ui.js';
 
@@ -73,13 +73,14 @@ Object.assign(UI.prototype, {
   },
 
   onlineDeckFor(seat) {
-    return this.setup.players?.[seat]?.deck || getDemoDeck(DEMO_DECKS[seat % DEMO_DECKS.length].id);
+    const deck = this.setup.players?.[seat]?.deck || getDemoDeck(DEMO_DECKS[seat % DEMO_DECKS.length].id);
+    return withAutoCommander(deck, this.carddb);
   },
 
   deckCatalog() {
     return [
-      ...DEMO_DECKS.map((deck) => ({ id: `demo:${deck.id}`, name: deck.name, deck })),
-      ...(this.storedDecks || []).map((deck) => ({ id: `stored:${deck.id}`, name: deck.name, deck })),
+      ...DEMO_DECKS.map((deck) => ({ id: `demo:${deck.id}`, name: deck.name, deck: getDemoDeck(deck.id) })),
+      ...(this.storedDecks || []).map((deck) => ({ id: `stored:${deck.id}`, name: deck.name, deck: withAutoCommander(deck, this.carddb) })),
     ];
   },
 

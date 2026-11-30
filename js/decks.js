@@ -9,6 +9,7 @@ export const DEMO_DECKS = [
     name: 'Crimson Rush',
     subtitle: 'Mono-red aggro',
     colors: ['R'],
+    commander: [{ count: 1, name: 'Krenko, Mob Boss' }],
     entries: [
       { count: 15, name: 'Mountain' },
       { count: 4, name: 'Raging Goblin' },
@@ -26,6 +27,7 @@ export const DEMO_DECKS = [
     name: 'Verdant Pact',
     subtitle: 'Mono-green stompy',
     colors: ['G'],
+    commander: [{ count: 1, name: 'Goreclaw, Terror of Qal Sisma' }],
     entries: [
       { count: 15, name: 'Forest' },
       { count: 4, name: 'Llanowar Elves' },
@@ -42,6 +44,7 @@ export const DEMO_DECKS = [
     name: 'Tidebound Court',
     subtitle: 'Mono-blue tempo',
     colors: ['U'],
+    commander: [{ count: 1, name: 'Talrand, Sky Summoner' }],
     entries: [
       { count: 15, name: 'Island' },
       { count: 4, name: 'Cloudkin Seer' },
@@ -59,6 +62,7 @@ export const DEMO_DECKS = [
     name: 'Radiant Choir',
     subtitle: 'Mono-white lifegain',
     colors: ['W'],
+    commander: [{ count: 1, name: 'Lyra Dawnbringer' }],
     entries: [
       { count: 14, name: 'Plains' },
       { count: 4, name: 'Soul Warden' },
@@ -83,7 +87,7 @@ export function getDemoDeck(id) {
     subtitle: deck.subtitle,
     colors: deck.colors,
     entries: deck.entries.map((entry) => ({ ...entry, category: 'main' })),
-    commander: [],
+    commander: (deck.commander || []).map((entry) => ({ ...entry, category: 'commander' })),
     sideboard: [],
     source: 'demo',
   };
@@ -120,6 +124,45 @@ export function commanderCardList(deck, carddb) {
     ...entry,
     card: cardForEntry(entry, carddb),
   }));
+}
+
+export function canBeCommander(card) {
+  if (!card) return false;
+  const type = String(card.type_line || '');
+  const oracle = String(card.oracle_text || '');
+  return (/legendary/i.test(type) && /creature/i.test(type)) || /can be your commander/i.test(oracle);
+}
+
+// Every deck plays as a commander deck. If the list did not name a commander,
+// promote the best legendary creature (or the biggest creature as a house rule).
+export function withAutoCommander(deck, carddb) {
+  if (!deck) return deck;
+  if ((deck.commander || []).length) return deck;
+  const entries = (deck.entries || []).filter((entry) => Number(entry.count) > 0);
+  if (!entries.length) return deck;
+  let best = null;
+  for (const entry of entries) {
+    const card = entry.card || carddb?.find(entry);
+    if (!card) continue;
+    const legendary = canBeCommander(card) ? 1 : 0;
+    if (!legendary && !/\bcreature\b/i.test(String(card.type_line || ''))) continue;
+    const mana = Number(card.cmc) || manaValue(card.mana_cost) || 0;
+    if (!best || legendary > best.legendary || (legendary === best.legendary && mana > best.mana)) {
+      best = { entry, legendary, mana };
+    }
+  }
+  if (!best) return deck;
+  const commander = { ...best.entry, count: 1, category: 'commander', autoCommander: true };
+  const remaining = [];
+  for (const entry of entries) {
+    if (entry === best.entry) {
+      const count = Math.max(1, Number(entry.count) || 1);
+      if (count > 1) remaining.push({ ...entry, count: count - 1 });
+    } else {
+      remaining.push(entry);
+    }
+  }
+  return { ...deck, entries: remaining, commander: [commander], autoCommander: true };
 }
 
 export function deckStats(deck, carddb) {
@@ -162,6 +205,8 @@ export function deckStats(deck, carddb) {
     colors: [...colors],
     avgMana: total ? Math.round((mana / Math.max(1, total - lands)) * 10) / 10 : 0,
     commander: (deck.commander || []).length > 0,
+    commanderName: (deck.commander || [])[0]?.name || '',
+    autoCommander: Boolean(deck.autoCommander),
   };
 }
 

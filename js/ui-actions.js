@@ -8,7 +8,7 @@ import {
 } from './assets.js';
 import { Game, PHASE_LABELS, createDemoState, createGameState } from './engine.js';
 import { analyzeCard, requirementsFor, summarizeEffects } from './effects.js';
-import { deckStats, getDemoDeck } from './decks.js';
+import { deckStats, getDemoDeck, withAutoCommander } from './decks.js';
 
 function cardTypeLine(card) {
   return esc(card?.type_line || '');
@@ -65,7 +65,7 @@ Object.assign(UI.prototype, {
     try {
       if (this.screen !== 'game') this.toast('Dealing a demo table…');
       const entries = [];
-      for (const deck of [getDemoDeck('crimson-rush'), getDemoDeck('verdant-pact')]) entries.push(...deck.entries);
+      for (const deck of [getDemoDeck('crimson-rush'), getDemoDeck('verdant-pact')]) entries.push(...deck.entries, ...deck.commander);
       const missing = entries.filter((entry) => !this.carddb.find(entry));
       if (missing.length) await this.carddb.fetchForEntries(missing, () => {});
       const state = await createDemoState(this.carddb);
@@ -114,6 +114,10 @@ Object.assign(UI.prototype, {
     if (this._starting) return;
     this._starting = true;
     try {
+      this.setup.players = this.setup.players.map((player) => ({
+        ...player,
+        deck: withAutoCommander(player.deck, this.carddb),
+      }));
       const players = this.setup.players.slice(0, this.setup.playerCount);
       if (players.some((player) => !player.deck)) {
         this.toast('Every seat needs a deck.', { type: 'error' });
@@ -911,7 +915,7 @@ Object.assign(UI.prototype, {
         </div>
         <div class="help-section">
           <h3>${icon('crown', 18)} Commander</h3>
-          <p>Commander decks start at 40 life. Cast commanders from the command zone; tax increases by {2} each time. A commander that dies or is exiled returns to the command zone, and 21 commander damage from one commander is lethal.</p>
+          <p>Every deck plays as a commander deck and picks its commander automatically: the listed commander if there is one, otherwise its best legendary creature. Games start at 40 life. Cast commanders from the command zone; tax increases by {2} each time. A commander that dies or is exiled returns to the command zone, and 21 commander damage from one commander is lethal.</p>
         </div>
         <div class="help-section">
           <h3>${icon('info', 18)} Complex cards</h3>
@@ -919,7 +923,7 @@ Object.assign(UI.prototype, {
         </div>
         <div class="help-section">
           <h3>${icon('upload', 18)} ManaBox decks</h3>
-          <p>Paste text like <code>1 Sol Ring (LTC) 289</code>, or upload a ManaBox .txt/.csv export. Commander and sideboard sections are detected. Card data and images come from Scryfall and are cached locally.</p>
+          <p>Paste text like <code>1 Sol Ring (LTC) 289</code>, or upload a ManaBox .txt/.csv export. Commander and sideboard sections are detected; if no commander is listed, one is chosen automatically. Card data and images come from Scryfall and are cached locally.</p>
         </div>
         <div class="help-section">
           <h3>${icon('image', 18)} Playmats & sleeves</h3>

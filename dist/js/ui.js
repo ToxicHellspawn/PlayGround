@@ -11,7 +11,7 @@ import {
 } from './assets.js';
 import {
   DEMO_DECKS, deckStats, getDemoDeck, normalizeImportedDeck, parseManaBox,
-  deckColorLabel, demoEntriesByDeck,
+  deckColorLabel, demoEntriesByDeck, withAutoCommander,
 } from './decks.js';
 import { Game, PHASES, PHASE_LABELS, createDemoState, createGameState } from './engine.js';
 import { analyzeCard, requirementsFor } from './effects.js';
@@ -129,7 +129,7 @@ export class UI {
   preloadDemo() {
     const entries = [];
     for (const deck of DEMO_DECKS) {
-      for (const entry of deck.entries) entries.push(entry);
+      for (const entry of [...(deck.entries || []), ...(deck.commander || [])]) entries.push(entry);
     }
     this.carddb.fetchForEntries(entries, () => {}).then((result) => {
       this.carddb.preloadImages([...result.cards.values()], 'small', 100);
@@ -139,8 +139,16 @@ export class UI {
 
   loadSetup() {
     const saved = readJson(SETUP_KEY, null);
-    if (saved?.players?.length) return saved;
-    return this.defaultSetup(2);
+    const setup = saved?.players?.length ? saved : this.defaultSetup(2);
+    setup.players = setup.players.map((player) => {
+      const deck = withAutoCommander(player.deck, this.carddb);
+      return {
+        ...player,
+        deck,
+        deckId: deck?.source === 'demo' ? `demo:${deck.id}` : player.deckId,
+      };
+    });
+    return setup;
   }
 
   defaultSetup(count = 2) {
@@ -151,7 +159,7 @@ export class UI {
       settings: { autoTap: true, revealHands: false, passDevice: false, autoResolve: false, sound: true },
       players: Array.from({ length: count }, (_, index) => ({
         name: DEFAULT_NAMES[index],
-        deckId: demoIds[index],
+        deckId: `demo:${demoIds[index]}`,
         deck: getDemoDeck(demoIds[index]),
         mat: DEFAULT_MAT[index],
         sleeve: DEFAULT_SLEEVE[index],
@@ -307,6 +315,9 @@ export class UI {
 
   renderSetup(app) {
     const setup = this.setup;
+    const seated = setup.players.slice(0, setup.playerCount);
+    const commanderMode = seated.some((player) => (player.deck?.commander || []).length);
+    const commanders = seated.map((player) => player.deck?.commander?.[0]?.name).filter(Boolean);
     app.innerHTML = `
       <div class="screen setup-screen">
         <header class="setup-head">
@@ -341,10 +352,11 @@ export class UI {
               <h2>Table summary</h2>
               <div class="summary-list">
                 <div><span>Players</span><b>${setup.playerCount}</b></div>
-                <div><span>Starting life</span><b>${setup.startingLife === 'auto' ? (setup.players.some((p) => p.deck?.commander?.length) ? '40 · Commander' : '20') : setup.startingLife}</b></div>
-                <div><span>Opponents</span><b>${setup.players.slice(0, setup.playerCount).filter((p) => p.bot).length} bots</b></div>
-                <div><span>Decks</span><b>${setup.players.slice(0, setup.playerCount).map((p) => p.deck?.name || '—').join(' · ')}</b></div>
-                <div><span>Format</span><b>Free-for-all${this.online?.inLobby ? ' · Online' : ''}</b></div>
+                <div><span>Starting life</span><b>${setup.startingLife === 'auto' ? (commanderMode ? '40 · Commander' : '20') : setup.startingLife}</b></div>
+                <div><span>Opponents</span><b>${seated.filter((p) => p.bot).length} bots</b></div>
+                <div><span>Decks</span><b>${seated.map((p) => p.deck?.name || '—').join(' · ')}</b></div>
+                <div><span>Format</span><b>${commanderMode ? 'Commander' : 'Free-for-all'}${this.online?.inLobby ? ' · Online' : ''}</b></div>
+                ${commanders.length ? `<div><span>Commanders</span><b>${esc(commanders.join(' · '))}</b></div>` : ''}
               </div>
               <label class="field">
                 <span>Starting life</span>
@@ -407,7 +419,7 @@ export class UI {
           </div>
           <div class="deck-meta">
             <span>${stats.total} cards</span><i></i><span>${stats.lands} lands</span><i></i><span>${stats.creatures} creatures</span>
-            ${stats.commander ? `<i></i><span class="commander-tag">${icon('crown', 12)} Commander</span>` : ''}
+            ${stats.commander ? `<i></i><span class="commander-tag" title="Commander: ${esc(stats.commanderName || 'auto')}">${icon('crown', 12)} ${esc(stats.commanderName || 'Commander')}</span>` : ''}
           </div>
           <div class="deck-bar"><span style="width:${clamp((stats.total / 60) * 100, 4, 100)}%"></span></div>
         </div>
@@ -957,13 +969,13 @@ export class UI {
       if (value.startsWith('demo:')) {
         const id = value.slice(6);
         this.setup.players[index].deckId = value;
-        this.setup.players[index].deck = getDemoDeck(id);
+        this.setup.players[index].deck = withAutoCommander(getDemoDeck(id), this.carddb);
       } else if (value.startsWith('stored:')) {
         const id = value.slice(7);
         const deck = this.storedDecks.find((d) => d.id === id);
         if (deck) {
           this.setup.players[index].deckId = value;
-          this.setup.players[index].deck = deck;
+          this.setup.players[index].deck = withAutoCommander(deck, this.carddb);
         }
       }
       this.saveSetup();
