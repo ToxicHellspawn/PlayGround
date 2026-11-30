@@ -1969,6 +1969,7 @@ export function createGameState(config) {
       commanderDamage: {},
       prevent: 0,
       revealed: false,
+      bot: Boolean(configPlayer.bot),
     };
   });
   const state = {

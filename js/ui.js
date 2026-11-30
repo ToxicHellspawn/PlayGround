@@ -156,6 +156,7 @@ export class UI {
         mat: DEFAULT_MAT[index],
         sleeve: DEFAULT_SLEEVE[index],
         color: PLAYER_COLORS[index],
+        bot: false,
       })),
     };
   }
@@ -226,6 +227,7 @@ export class UI {
       if (!app) return;
       if (this.screen === 'landing') this.renderLanding(app);
       else if (this.screen === 'setup') this.renderSetup(app);
+      else if (this.screen === 'online') this.renderOnline(app);
       else if (this.screen === 'game') this.renderGame(app);
     });
   }
@@ -255,16 +257,18 @@ export class UI {
           <div class="hero-copy">
             <div class="eyebrow"><span class="eyebrow-line"></span> A tabletop for planeswalkers</div>
             <h1>Gather your<br><em>planeswalkers.</em></h1>
-            <p class="hero-lede">A complete hotseat Magic table for two to four players. Import your ManaBox decks, sleeve your cards, roll out a playmat, and settle it around one screen.</p>
+            <p class="hero-lede">A complete Magic table for two to four players. Import your ManaBox decks, sleeve your cards, roll out a playmat, and settle it around one screen — practice against bots or invite friends online.</p>
             <div class="hero-actions">
-              <button class="btn btn-primary btn-hero" data-action="quick-play">${icon('play', 18)} Play</button>
-              <button class="btn btn-ghost btn-hero" data-action="setup">${icon('settings', 18)} Set Up Table</button>
+              <button class="btn btn-primary btn-hero" data-action="quick-play">${icon('play', 18)} Play demo</button>
+              <button class="btn btn-ghost btn-hero" data-action="practice-bot">${icon('sparkles', 18)} Practice vs Bot</button>
+              <button class="btn btn-ghost btn-hero" data-action="open-online">${icon('users', 18)} Play Online</button>
+              <button class="btn btn-quiet btn-hero" data-action="setup">${icon('settings', 18)} Set Up Table</button>
               ${hasSave ? `<button class="btn btn-quiet btn-hero" data-action="continue-game">${icon('save', 18)} Continue</button>` : ''}
             </div>
             <div class="hero-features">
               <div class="feature"><span>${icon('upload', 18)}</span><div><b>Your decks</b><small>Paste or upload ManaBox text / CSV</small></div></div>
               <div class="feature"><span>${icon('image', 18)}</span><div><b>Your table</b><small>Upload playmats & card sleeves</small></div></div>
-              <div class="feature"><span>${icon('sword', 18)}</span><div><b>Real rules</b><small>Mana, stack, combat, commander tax</small></div></div>
+              <div class="feature"><span>${icon('users', 18)}</span><div><b>Friends online</b><small>Share a code, play from anywhere</small></div></div>
             </div>
           </div>
           <div class="hero-art" aria-hidden="true">
@@ -306,12 +310,13 @@ export class UI {
     app.innerHTML = `
       <div class="screen setup-screen">
         <header class="setup-head">
-          <button class="btn btn-quiet btn-back" data-action="home">${icon('arrowLeft', 18)} Back</button>
+          <button class="btn btn-quiet btn-back" data-action="${this.online?.inLobby ? 'online-back' : 'home'}">${icon('arrowLeft', 18)} ${this.online?.inLobby ? 'Lobby' : 'Back'}</button>
           <div class="brand brand-small">
             <span class="brand-mark">${icon('logo', 20)}</span>
             <span class="brand-text">Arcana <em>Table</em></span>
           </div>
           <div class="setup-head-actions">
+            ${this.online?.inLobby ? `<span class="online-connection is-on">${icon('users', 14)} Room ${esc(this.online.code)}</span>` : ''}
             <button class="btn btn-quiet" data-action="open-help">${icon('help', 17)} How to play</button>
           </div>
         </header>
@@ -319,7 +324,7 @@ export class UI {
           <section class="setup-players">
             <div class="setup-title-row">
               <div>
-                <div class="eyebrow"><span class="eyebrow-line"></span> Build the table</div>
+                <div class="eyebrow"><span class="eyebrow-line"></span> ${this.online?.inLobby ? 'Online table build' : 'Build the table'}</div>
                 <h1>Choose your <em>seats.</em></h1>
               </div>
               <div class="count-control" role="group" aria-label="Player count">
@@ -337,8 +342,9 @@ export class UI {
               <div class="summary-list">
                 <div><span>Players</span><b>${setup.playerCount}</b></div>
                 <div><span>Starting life</span><b>${setup.startingLife === 'auto' ? (setup.players.some((p) => p.deck?.commander?.length) ? '40 · Commander' : '20') : setup.startingLife}</b></div>
+                <div><span>Opponents</span><b>${setup.players.slice(0, setup.playerCount).filter((p) => p.bot).length} bots</b></div>
                 <div><span>Decks</span><b>${setup.players.slice(0, setup.playerCount).map((p) => p.deck?.name || '—').join(' · ')}</b></div>
-                <div><span>Format</span><b>Free-for-all</b></div>
+                <div><span>Format</span><b>Free-for-all${this.online?.inLobby ? ' · Online' : ''}</b></div>
               </div>
               <label class="field">
                 <span>Starting life</span>
@@ -354,12 +360,12 @@ export class UI {
                 ${this.toggleRow('passDevice', 'Pass-device screen', 'Hide the next hand behind a ready screen.')}
                 ${this.toggleRow('sound', 'Table sounds', 'Soft clicks and chimes for actions.')}
               </div>
-              <button class="btn btn-primary btn-start" data-action="start-game">${icon('play', 18)} Start Game</button>
+              <button class="btn btn-primary btn-start" data-action="start-game">${icon(this.online?.inLobby ? 'users' : 'play', 18)} ${this.online?.inLobby ? 'Start online game' : 'Start Game'}</button>
               <p class="summary-hint">Tip: import a deck with the <b>Import</b> button on any seat. ManaBox text and CSV both work.</p>
             </div>
             <div class="panel note-panel">
-              <div class="note-icon">${icon('info', 18)}</div>
-              <div><b>Hotseat play</b><p>One screen, up to four players. The active player's hand appears in the bottom dock; tap any opponent's hand pile to reveal it for responses.</p></div>
+              <div class="note-icon">${icon(this.online?.inLobby ? 'users' : 'info', 18)}</div>
+              <div><b>${this.online?.inLobby ? 'Online table' : 'Hotseat & bots'}</b><p>${this.online?.inLobby ? 'Connected friends take the first seats. Empty seats become practice bots. Each player only sees their own hand once the hands are dealt.' : 'One screen, up to four players. Toggle a seat to Bot for a practice rival; the active player\'s hand appears in the bottom dock.'}</p></div>
             </div>
           </aside>
         </main>
@@ -375,13 +381,16 @@ export class UI {
       ...this.storedDecks.map((deck) => `<option value="stored:${deck.id}" ${player.deckId === `stored:${deck.id}` ? 'selected' : ''}>${esc(deck.name)}</option>`),
     ].join('');
     return `
-      <article class="player-config" data-player-config="${index}" style="--pc:${player.color}">
+      <article class="player-config ${player.bot ? 'is-bot' : ''}" data-player-config="${index}" style="--pc:${player.color}">
         <div class="pc-head">
-          <div class="pc-avatar">${firstInitial(player.name)}</div>
+          <div class="pc-avatar">${player.bot ? icon('sparkles', 18) : firstInitial(player.name)}</div>
           <div class="pc-title">
-            <span class="pc-seat">Seat ${index + 1}</span>
+            <span class="pc-seat">Seat ${index + 1}${player.bot ? ' · Practice bot' : ''}</span>
             <input class="name-input" data-field="name" data-player="${index}" value="${esc(player.name)}" maxlength="24" aria-label="Player name">
           </div>
+          <button class="seat-type-toggle ${player.bot ? 'is-on' : ''}" data-action="toggle-bot" data-player="${index}" role="switch" aria-checked="${player.bot}" title="Toggle practice bot">
+            ${icon('sparkles', 13)} Bot
+          </button>
           <span class="pc-color" style="background:${player.color}"></span>
         </div>
         <label class="field">
@@ -448,12 +457,14 @@ export class UI {
           </div>
           ${phaseTrackHtml(state)}
           <div class="top-actions">
+            ${this.online?.active ? `<span class="online-game-pill" title="Online room">${icon('users', 13)} ${esc(this.online.code)} · Seat ${this.localSeat + 1}</span>` : ''}
             <button class="icon-btn" data-action="open-log" title="Game log" aria-label="Game log">${icon('log', 19)}<span class="btn-badge">${state.log.length}</span></button>
             <button class="icon-btn" data-action="open-dice" title="Dice & coin" aria-label="Dice and coin">${icon('dice', 19)}</button>
             <button class="icon-btn" data-action="open-customize" title="Customize table" aria-label="Customize table">${icon('image', 19)}</button>
             <button class="icon-btn" data-action="open-menu" title="Menu" aria-label="Menu">${icon('menu', 19)}</button>
           </div>
         </header>
+        ${this.renderTurnBanner()}
         <div class="table-wrap">
           <div class="table-surface players-${state.players.length}">
             <div class="table-vignette"></div>
@@ -480,9 +491,11 @@ export class UI {
 
   renderSeat(player, index) {
     const state = this.game.state;
-    const position = SEAT_POSITIONS[state.players.length]?.[index] || 'bottom';
+    const position = this.seatPosition(index, state.players.length);
     const active = state.active === index && state.started;
     const isSelf = index === state.active;
+    const local = this.online?.active ? index === this.localSeat : index === state.active;
+    const seatTag = this.onlineSeatLabel(index);
     const lost = player.lost;
     const isWinner = state.winner === index;
     const battlefield = player.battlefield.map((id) => this.game.inst(id)).filter(Boolean);
@@ -491,13 +504,13 @@ export class UI {
     const others = battlefield.filter((inst) => !isLandCard(this.game.card(inst.uid)) && !isCreatureCard(this.game.card(inst.uid)));
     const commanderDamage = Object.values(player.commanderDamage || {}).reduce((a, b) => a + b, 0);
     return `
-      <section class="seat seat-${position} ${active ? 'is-active' : ''} ${lost ? 'is-lost' : ''} ${isWinner ? 'is-winner' : ''}" data-seat="${index}" style="--pc:${player.color}">
+      <section class="seat seat-${position} ${active ? 'is-active' : ''} ${lost ? 'is-lost' : ''} ${isWinner ? 'is-winner' : ''} ${local ? 'is-local' : ''}" data-seat="${index}" style="--pc:${player.color}">
         <div class="seat-playmat" style="background:${matBackground(player.mat)}"></div>
         <div class="seat-scrim"></div>
         <header class="seat-head" data-player-head="${index}">
-          <div class="seat-avatar" style="--pc:${player.color}">${firstInitial(player.name)}${active ? '<span class="active-pulse"></span>' : ''}</div>
+          <div class="seat-avatar" style="--pc:${player.color}">${player.bot ? icon('sparkles', 16) : firstInitial(player.name)}${active ? '<span class="active-pulse"></span>' : ''}</div>
           <div class="seat-id">
-            <span class="seat-name">${esc(player.name)}${isWinner ? ` ${icon('crown', 14)}` : ''}</span>
+            <span class="seat-name">${esc(player.name)}${isWinner ? ` ${icon('crown', 14)}` : ''}${seatTag ? `<i class="seat-tag">${esc(seatTag)}</i>` : ''}</span>
             <span class="seat-deck">${esc(player.deckName || 'Deck')}${player.deckColors?.length ? ` · ${esc(player.deckColors.join(''))}` : ''}</span>
           </div>
           <div class="life-control" data-player="${index}">
@@ -527,7 +540,7 @@ export class UI {
           <div class="battle-row row-other" data-scroll-key="seat-${index}-other">${others.length ? others.map((inst) => this.renderCard(inst, { context: 'board' })).join('') : '<span class="row-empty">Artifacts & enchantments</span>'}</div>
         </div>
         <footer class="seat-foot">
-          <span class="seat-status">${lost ? 'Eliminated' : active ? `${PHASE_LABELS[state.phase] || ''}` : isSelf ? 'Ready' : 'Waiting'}</span>
+          <span class="seat-status">${lost ? 'Eliminated' : active ? `${PHASE_LABELS[state.phase] || ''}` : local && this.online?.active ? 'You' : isSelf ? 'Ready' : 'Waiting'}</span>
           <span class="seat-land">Land drop ${player.landsPlayed}/${this.game.maxLands(index)}</span>
         </footer>
       </section>`;
@@ -535,6 +548,8 @@ export class UI {
 
   renderTableCenter() {
     const state = this.game.state;
+    const online = Boolean(this.online?.active);
+    const canAct = this.localCanAct?.() ?? true;
     const stack = state.stack;
     if (stack.length) {
       const top = stack[stack.length - 1];
@@ -552,11 +567,11 @@ export class UI {
             </div>
           </div>
           <div class="stack-actions">
-            <button class="btn btn-primary btn-sm" data-action="resolve-stack">Resolve</button>
-            ${stack.length > 1 ? `<button class="btn btn-ghost btn-sm" data-action="resolve-all">Resolve all</button>` : ''}
+            ${canAct ? `<button class="btn btn-primary btn-sm" data-action="resolve-stack">Resolve</button>` : `<span class="center-wait">${esc(controller?.name || '')} holds priority</span>`}
+            ${canAct && stack.length > 1 ? `<button class="btn btn-ghost btn-sm" data-action="resolve-all">Resolve all</button>` : ''}
             <button class="btn btn-quiet btn-sm" data-action="view-stack">View</button>
           </div>
-          <div class="stack-hint">Any player may respond with an instant. Resolve the top item first.</div>
+          <div class="stack-hint">${canAct ? 'Resolve the top item first.' : `${esc(state.players[state.active]?.name || 'The active player')} is resolving this stack.`}</div>
         </div>`;
     }
     if (state.combat) return this.renderCombatCenter();
@@ -567,22 +582,32 @@ export class UI {
         <div class="center-player" style="--pc:${state.players[state.active]?.color}">${esc(state.players[state.active]?.name || '')}</div>
         <div class="center-phase">${PHASE_LABELS[state.phase] || ''}</div>
         <div class="center-actions">
-          ${state.phase === 'main1' ? `<button class="btn btn-primary" data-action="next-phase">${icon('sword', 16)} Combat</button>` : ''}
-          ${state.phase === 'combat' ? `<button class="btn btn-primary" data-action="next-phase">${icon('chevron', 16)} Main 2</button>` : ''}
-          ${state.phase === 'main2' ? `<button class="btn btn-primary" data-action="next-phase">${icon('flag', 16)} End Turn</button>` : ''}
-          <button class="btn btn-ghost" data-action="end-turn">End Turn</button>
+          ${canAct && state.phase === 'main1' ? `<button class="btn btn-primary" data-action="next-phase">${icon('sword', 16)} Combat</button>` : ''}
+          ${canAct && state.phase === 'combat' ? `<button class="btn btn-primary" data-action="next-phase">${icon('chevron', 16)} Main 2</button>` : ''}
+          ${canAct && state.phase === 'main2' ? `<button class="btn btn-primary" data-action="next-phase">${icon('flag', 16)} End Turn</button>` : ''}
+          ${canAct ? `<button class="btn btn-ghost" data-action="end-turn">End Turn</button>` : ''}
         </div>
-        <div class="center-hint">${state.phase === 'main1' ? 'Play a land, cast spells, then declare attackers.' : 'Click a card to open its actions.'}</div>
+        <div class="center-hint">${online && !canAct ? `Waiting for ${esc(state.players[state.active]?.name || 'the active player')}.` : state.phase === 'main1' ? 'Play a land, cast spells, then declare attackers.' : 'Click a card to open its actions.'}</div>
       </div>`;
   }
 
   renderCombatCenter() {
     const state = this.game.state;
     const combat = state.combat;
+    const online = Boolean(this.online?.active);
+    const viewer = online ? this.localSeat : state.active;
     const active = state.players[state.active];
     const defender = state.players[combat.defender];
     const attackers = combat.attackers.map((id) => this.game.inst(id)).filter(Boolean);
     if (combat.step === 'declare') {
+      if (online && viewer !== state.active) {
+        return `
+        <div class="table-center combat-center is-waiting">
+          <div class="combat-title">${icon('sword', 16)} Attackers</div>
+          <div class="combat-sub">${esc(active?.name)} is choosing attackers.</div>
+          <div class="combat-wait-spinner">${icon('refresh', 24)}</div>
+        </div>`;
+      }
       const eligible = this.game.battlefield(state.active).filter((inst) => this.game.canAttack(inst.uid));
       return `
         <div class="table-center combat-center">
@@ -600,6 +625,7 @@ export class UI {
           </div>
         </div>`;
     }
+    const iBlock = !online || viewer === combat.defender;
     return `
       <div class="table-center combat-center">
         <div class="combat-title">${icon('shield', 16)} Assign blockers</div>
@@ -614,24 +640,28 @@ export class UI {
           }).join('')}
         </div>
         <div class="combat-actions">
-          <button class="btn btn-primary btn-sm" data-action="resolve-combat">Resolve Combat</button>
-          <button class="btn btn-ghost btn-sm" data-action="clear-blockers">Clear Blockers</button>
+          ${iBlock ? `<button class="btn btn-primary btn-sm" data-action="resolve-combat">Resolve Combat</button>
+            <button class="btn btn-ghost btn-sm" data-action="clear-blockers">Clear Blockers</button>` : `<span class="center-wait">Waiting for ${esc(defender?.name || 'the defender')} to block…</span>`}
         </div>
       </div>`;
   }
 
   renderHandDock() {
     const state = this.game.state;
-    const player = state.players[state.active];
+    const online = Boolean(this.online?.active);
+    const player = online ? state.players[this.localSeat] : state.players[state.active];
+    const active = state.players[state.active];
+    const canAct = this.localCanAct?.() ?? true;
     if (!player || state.mulligan) return '<div class="hand-dock is-empty"></div>';
     const hand = player.hand.map((id) => this.game.inst(id)).filter(Boolean);
     const maxLands = this.game.maxLands(player.id);
+    const waiting = online && !canAct;
     return `
-      <section class="hand-dock ${state.stack.length ? 'is-responding' : ''}" style="--pc:${player.color}">
+      <section class="hand-dock ${state.stack.length ? 'is-responding' : ''} ${waiting ? 'is-waiting' : ''}" style="--pc:${player.color}">
         <div class="hand-head">
           <div class="hand-who">
             <span class="hand-avatar" style="--pc:${player.color}">${firstInitial(player.name)}</span>
-            <div><b>${esc(player.name)}</b><small>${esc(player.deckName)} · ${player.life} life</small></div>
+            <div><b>${esc(player.name)}${online ? ' · you' : ''}</b><small>${waiting ? `Waiting for ${esc(active?.name || 'opponent')} · ${player.life} life` : `${esc(player.deckName)} · ${player.life} life`}</small></div>
           </div>
           <div class="hand-mana" title="Floating mana">${manaPoolHtml(player)}</div>
           <div class="hand-meta">
@@ -640,8 +670,8 @@ export class UI {
             <span>${icon('flag', 14)} Land ${player.landsPlayed}/${maxLands}</span>
           </div>
           <div class="hand-buttons">
-            ${state.stack.length ? `<button class="btn btn-primary btn-sm" data-action="resolve-stack">${icon('layers', 15)} Resolve</button>` : ''}
-            <button class="btn btn-ghost btn-sm" data-action="end-turn">${icon('flag', 15)} End Turn</button>
+            ${state.stack.length && canAct ? `<button class="btn btn-primary btn-sm" data-action="resolve-stack">${icon('layers', 15)} Resolve</button>` : ''}
+            ${canAct ? `<button class="btn btn-ghost btn-sm" data-action="end-turn">${icon('flag', 15)} End Turn</button>` : `<span class="hand-wait">${icon('refresh', 14)} ${esc(active?.name || 'Opponent')}'s turn</span>`}
           </div>
         </div>
         <div class="hand-cards" data-scroll-key="hand">
@@ -659,7 +689,8 @@ export class UI {
     const controller = state.players[inst.controller] || owner;
     const isBoard = context === 'board';
     const isHand = context === 'hand';
-    const hideFace = faceDown || (isHand && inst.owner !== state.active && !state.settings.revealHands);
+    const viewer = this.online?.active ? this.localSeat : state.active;
+    const hideFace = faceDown || (isHand && inst.owner !== viewer && !state.settings.revealHands);
     const selected = this.attackerSelection.has(inst.uid) || this.blockerSelection === inst.uid;
     const isAttacking = state.combat?.attackers?.includes(inst.uid);
     const isBlocking = state.combat?.blocks && Object.values(state.combat.blocks).some((list) => list.includes(inst.uid));
@@ -722,6 +753,19 @@ export class UI {
     const state = this.game.state;
     const player = this.game.mulliganPlayer();
     if (!player) return '';
+    const online = Boolean(this.online?.active);
+    const mine = !online || player.id === this.localSeat;
+    if (online && !mine) {
+      return `
+      <div class="overlay mulligan-overlay">
+        <div class="mulligan-card mulligan-waiting">
+          <div class="eyebrow"><span class="eyebrow-line"></span> Opening hands</div>
+          <h2>${esc(player.name)} is choosing</h2>
+          <p>Their opening hand stays hidden. The table deals as soon as every seat keeps.</p>
+          <div class="mulligan-wait-spinner">${icon('refresh', 30)}</div>
+        </div>
+      </div>`;
+    }
     const hand = this.game.hand(player.id);
     const needBottom = player.mulligans;
     return `
@@ -748,7 +792,9 @@ export class UI {
           <h2>${esc(winner.name)} wins</h2>
           <p>${esc(winner.deckName)} · ${winner.life} life remaining</p>
           <div class="winner-actions">
-            <button class="btn btn-primary" data-action="new-game">${icon('refresh', 17)} New Game</button>
+            ${this.online?.active
+              ? `<button class="btn btn-primary" data-action="online-leave">${icon('users', 17)} Back to online lobby</button>`
+              : `<button class="btn btn-primary" data-action="new-game">${icon('refresh', 17)} New Game</button>`}
             <button class="btn btn-ghost" data-action="home">${icon('arrowLeft', 17)} Main Menu</button>
           </div>
         </div>
@@ -973,11 +1019,63 @@ export class UI {
     const state = this.game?.state;
     switch (action) {
       case 'home':
+        if (this.online?.active || this.online?.inLobby) {
+          this.online.session?.leave();
+          this.online.active = false;
+          this.online.inLobby = false;
+          this.online.code = '';
+          this.online.members = [];
+          this.online.chat = [];
+          this.game = null;
+          this.stopBots?.();
+        }
         this.screen = 'landing';
         this.render();
         break;
       case 'quick-play':
         await this.startDemo();
+        break;
+      case 'practice-bot':
+        await this.startBotPractice();
+        break;
+      case 'open-online':
+        this.screen = 'online';
+        this.render();
+        break;
+      case 'online-create':
+        await this.onlineCreate();
+        break;
+      case 'online-join':
+        await this.onlineJoin();
+        break;
+      case 'online-leave':
+        this.onlineLeave();
+        break;
+      case 'online-copy':
+        this.onlineCopyInvite();
+        break;
+      case 'online-setup':
+        this.onlineOpenSetup();
+        break;
+      case 'online-back':
+        this.onlineBackToLobby();
+        break;
+      case 'online-ready':
+        this.onlineToggleReady();
+        break;
+      case 'online-start':
+        await this.startOnlineGame();
+        break;
+      case 'online-toggle-bots':
+        this.onlineToggleBots();
+        break;
+      case 'online-chat':
+        this.onlineSendChat();
+        break;
+      case 'toggle-bot':
+        this.setup.players[Number(el.dataset.player)].bot = !this.setup.players[Number(el.dataset.player)].bot;
+        this.saveSetup();
+        this.render();
         break;
       case 'setup':
         this.screen = 'setup';
@@ -1046,9 +1144,11 @@ export class UI {
         this.openStackView();
         break;
       case 'toggle-attacker':
+        if (this.requireLocalTurn && !this.requireLocalTurn('choose attackers')) break;
         this.toggleAttacker(el.dataset.uid);
         break;
       case 'set-defender':
+        if (this.requireLocalTurn && !this.requireLocalTurn('choose a defender')) break;
         this.game.setCombatDefender(Number(el.dataset.player));
         this.render();
         break;
@@ -1056,6 +1156,7 @@ export class UI {
         await this.declareAttackers();
         break;
       case 'skip-combat':
+        if (this.requireLocalTurn && !this.requireLocalTurn('skip combat')) break;
         await this.game.declareAttackers([], null);
         this.attackerSelection.clear();
         this.render();
@@ -1064,6 +1165,7 @@ export class UI {
         await this.resolveCombat();
         break;
       case 'clear-blockers':
+        if (this.requireLocalTurn && !this.requireLocalTurn('clear blockers')) break;
         this.game.clearBlockers();
         this.blockerSelection = null;
         this.render();
@@ -1072,6 +1174,7 @@ export class UI {
         await this.mulliganKeep();
         break;
       case 'mulligan-redraw':
+        if (this.localCanAct && !this.localCanAct()) break;
         this.game.mulliganRedraw();
         this.render();
         break;

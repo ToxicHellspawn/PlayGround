@@ -70,7 +70,7 @@ Object.assign(UI.prototype, {
       if (missing.length) await this.carddb.fetchForEntries(missing, () => {});
       const state = await createDemoState(this.carddb);
       this.game = new Game(state, {
-        onChange: () => this.render(),
+        onChange: () => this.onGameChange(),
         interact: this.interactionAdapter(),
       });
       this.screen = 'game';
@@ -89,6 +89,27 @@ Object.assign(UI.prototype, {
     }
   },
 
+  async startBotPractice() {
+    if (this._starting) return;
+    const demoIds = ['crimson-rush', 'verdant-pact', 'tidebound-court', 'radiant-choir'];
+    this.setup.playerCount = 2;
+    this.setup.players = Array.from({ length: 2 }, (_, index) => this.setup.players[index] || {
+      name: ['You', 'Rival'][index],
+      deckId: `demo:${demoIds[index]}`,
+      deck: getDemoDeck(demoIds[index]),
+      mat: ['mat-obsidian', 'mat-grove'][index],
+      sleeve: ['sleeve-midnight', 'sleeve-verdant'][index],
+      color: ['#e2776b', '#83c99a'][index],
+      bot: index === 1,
+    });
+    this.setup.players[0].bot = false;
+    this.setup.players[1].bot = true;
+    this.setup.players[1].name = this.setup.players[1].name.replace(/\s*\(Bot\)$/i, '') || 'Rival';
+    this.setup.settings.passDevice = false;
+    this.saveSetup();
+    await this.startCustomGame();
+  },
+
   async startCustomGame() {
     if (this._starting) return;
     this._starting = true;
@@ -103,6 +124,7 @@ Object.assign(UI.prototype, {
       if (missing.length) {
         await this.showFetchProgress(missing, 'Preparing your decks');
       }
+      const onlineHost = Boolean(this.online?.inLobby && this.online?.session?.isHost);
       const state = createGameState({
         players,
         startingLife: this.setup.startingLife,
@@ -110,7 +132,7 @@ Object.assign(UI.prototype, {
         carddb: this.carddb,
       });
       this.game = new Game(state, {
-        onChange: () => this.render(),
+        onChange: () => this.onGameChange(),
         interact: this.interactionAdapter(),
       });
       this.screen = 'game';
@@ -118,9 +140,22 @@ Object.assign(UI.prototype, {
       this.blockerSelection = null;
       this.targeting = null;
       this._winnerAnnounced = false;
+      if (onlineHost) {
+        this.online.active = true;
+        this.online.inLobby = false;
+        this.online.isHost = true;
+        this.online.seat = 0;
+        this.online.started = true;
+        this.online.lastRev = 1;
+        this.localSeat = 0;
+        this.online.startingHost = false;
+        if (this.online.session) this.online.session.rev = 1;
+        this.online.session?.start(state);
+      }
       this.render();
       this.persist();
       this.sound('draw');
+      this.scheduleBots?.(900);
     } catch (error) {
       console.error(error);
       this.toast('Could not start the game. Check the browser console.', { type: 'error' });
@@ -135,7 +170,7 @@ Object.assign(UI.prototype, {
       if (!state) return;
       for (const card of Object.values(state.cards || {})) this.carddb.put(card, false);
       this.game = new Game(state, {
-        onChange: () => this.render(),
+        onChange: () => this.onGameChange(),
         interact: this.interactionAdapter(),
       });
       this.game.state.settings ||= { autoTap: true, revealHands: false, passDevice: false, autoResolve: false, sound: true };
@@ -183,6 +218,7 @@ Object.assign(UI.prototype, {
       mat: ['mat-obsidian', 'mat-grove', 'mat-tide', 'mat-ivory'][index],
       sleeve: ['sleeve-midnight', 'sleeve-verdant', 'sleeve-azure', 'sleeve-ivory'][index],
       color: ['#e2776b', '#83c99a', '#7fb7e8', '#d9b56d'][index],
+      bot: false,
     });
     this.saveSetup();
     this.render();
@@ -190,6 +226,10 @@ Object.assign(UI.prototype, {
 
   adjustLife(pid, delta) {
     if (!this.game) return;
+    if (this.online?.active && pid !== this.localSeat) {
+      this.toast('You can only adjust your own life total online.', { type: 'error' });
+      return;
+    }
     this.game.adjustLife(pid, delta);
     this.persist();
     this.render();
@@ -197,6 +237,7 @@ Object.assign(UI.prototype, {
 
   async nextPhase() {
     if (!this.game) return;
+    if (this.requireLocalTurn?.('pass priority') === false) return;
     const result = await this.game.nextPhase();
     if (!result?.ok) this.toast(result?.reason || 'That action is not available.', { type: 'error' });
     this.attackerSelection.clear();
@@ -207,6 +248,7 @@ Object.assign(UI.prototype, {
 
   async endTurn() {
     if (!this.game) return;
+    if (this.requireLocalTurn?.('end your turn') === false) return;
     const result = await this.game.endTurn();
     if (!result?.ok) {
       this.toast(result?.reason || 'You cannot end the turn right now.', { type: 'error' });
@@ -225,6 +267,7 @@ Object.assign(UI.prototype, {
 
   async resolveStack() {
     if (!this.game) return;
+    if (this.requireLocalTurn?.('resolve the stack') === false) return;
     const result = await this.game.resolveTop();
     if (!result?.ok) this.toast(result?.reason || 'Nothing to resolve.', { type: 'error' });
     else this.sound('play');
@@ -234,6 +277,7 @@ Object.assign(UI.prototype, {
 
   async resolveAll() {
     if (!this.game) return;
+    if (this.requireLocalTurn?.('resolve the stack') === false) return;
     await this.game.resolveAll();
     this.render();
     this.persist();
@@ -241,6 +285,7 @@ Object.assign(UI.prototype, {
 
   async mulliganKeep() {
     if (!this.game) return;
+    if (this.localCanAct && !this.localCanAct()) return;
     const player = this.game.mulliganPlayer();
     if (!player) return;
     let bottom = [];
@@ -268,6 +313,7 @@ Object.assign(UI.prototype, {
 
   async declareAttackers() {
     if (!this.game) return;
+    if (this.requireLocalTurn?.('declare attackers') === false) return;
     const result = await this.game.declareAttackers([...this.attackerSelection], this.game.state.combat?.defender);
     if (!result?.ok) this.toast(result?.reason || 'Cannot declare attackers.', { type: 'error' });
     this.attackerSelection.clear();
@@ -277,6 +323,7 @@ Object.assign(UI.prototype, {
 
   async resolveCombat() {
     if (!this.game) return;
+    if (this.requireLocalTurn?.('resolve combat') === false) return;
     await this.game.resolveCombat();
     this.blockerSelection = null;
     this.attackerSelection.clear();
@@ -362,7 +409,12 @@ Object.assign(UI.prototype, {
     const zone = inst.zone;
     const rules = analyzeCard(card);
     const actions = [];
-    const add = (label, iconName, fn, opts = {}) => actions.push({ label, icon: iconName, fn, ...opts });
+    const online = Boolean(this.online?.active);
+    const mine = !online || inst.owner === this.localSeat || inst.controller === this.localSeat;
+    const add = (label, iconName, fn, opts = {}) => {
+      if (online && !mine && !/^View/.test(label)) return;
+      actions.push({ label, icon: iconName, fn, ...opts });
+    };
 
     if (zone === 'hand' || zone === 'command') {
       if (isLandCard(card) && inst.controller === state.active) {
@@ -463,6 +515,7 @@ Object.assign(UI.prototype, {
 
   async playLand(uid) {
     if (!this.game) return;
+    if (this.requireLocalTurn?.('play a land') === false) return;
     const result = await this.game.playLand(uid);
     if (!result?.ok) {
       this.toast(result?.reason || 'That land cannot be played.', { type: 'error' });
@@ -475,6 +528,7 @@ Object.assign(UI.prototype, {
 
   openCastModal(uid) {
     if (!this.game) return;
+    if (this.requireLocalTurn?.('cast a spell') === false) return;
     const inst = this.game.inst(uid);
     const card = this.game.card(uid);
     if (!inst || !card) return;
@@ -533,6 +587,7 @@ Object.assign(UI.prototype, {
 
   async activateAbility(uid, index) {
     if (!this.game) return;
+    if (this.requireLocalTurn?.('activate that ability') === false) return;
     const result = await this.game.activate(uid, index);
     if (!result?.ok && !result?.cancelled) this.toast(result?.reason || 'The ability could not be activated.', { type: 'error' });
     this.render();
@@ -629,7 +684,11 @@ Object.assign(UI.prototype, {
           </div>
         </div>`;
     } else if (zone === 'hand') {
-      body = `
+      const hidden = Boolean(this.online?.active) && pid !== this.localSeat;
+      body = hidden
+        ? `<div class="pile-note">${icon('eye', 15)} ${esc(player.name)}'s hand stays hidden online. ${player.hand.length} card${player.hand.length === 1 ? '' : 's'} in hand.</div>
+           <div class="hidden-hand-grid">${player.hand.map(() => `<span class="hidden-hand-card">${icon('logo', 20)}</span>`).join('')}</div>`
+        : `
         <div class="pile-note">${icon('eye', 15)} Revealed for hotseat play. ${pid === this.game.state.active ? 'This is the active hand.' : 'Instants and flash cards can be cast from here in response.'}</div>
         ${cards.length ? `<div class="pile-grid">${cards.map((inst) => `<div class="pile-item">${this.renderCard(inst, { context: 'pile' })}</div>`).join('')}</div>` : '<p class="form-note">Empty hand.</p>'}`;
     } else {
@@ -642,6 +701,10 @@ Object.assign(UI.prototype, {
       kind: 'pile',
     });
     modal.el.querySelector('[data-shuffle-library]')?.addEventListener('click', () => {
+      if (this.online?.active && (pid !== this.localSeat || !this.localCanAct())) {
+        this.toast('You can only shuffle your own library on your turn.', { type: 'error' });
+        return;
+      }
       const lib = this.game.state.players[pid].library;
       for (let i = lib.length - 1; i > 0; i -= 1) {
         const j = Math.floor(Math.random() * (i + 1));
@@ -769,14 +832,15 @@ Object.assign(UI.prototype, {
         <div class="menu-section">
           <div class="menu-section-title">Settings</div>
           ${this.menuToggle('autoTap', 'Auto-tap lands', settings.autoTap)}
-          ${this.menuToggle('passDevice', 'Pass-device screen', settings.passDevice)}
-          ${this.menuToggle('revealHands', 'Reveal hands on table', settings.revealHands)}
+          ${this.online?.active ? '' : this.menuToggle('passDevice', 'Pass-device screen', settings.passDevice)}
+          ${this.online?.active ? '' : this.menuToggle('revealHands', 'Reveal hands on table', settings.revealHands)}
           ${this.menuToggle('sound', 'Table sounds', settings.sound)}
         </div>
         <div class="menu-section">
           <div class="menu-section-title">Game</div>
           <button class="action-row" data-menu-action="save"><span class="action-icon">${icon('save', 17)}</span><span>Save now</span></button>
           <button class="action-row" data-menu-action="new"><span class="action-icon">${icon('refresh', 17)}</span><span>New game</span></button>
+          ${this.online?.active ? `<button class="action-row is-danger" data-menu-action="leave-online"><span class="action-icon">${icon('users', 17)}</span><span>Leave online room</span></button>` : ''}
           <button class="action-row is-danger" data-menu-action="exit"><span class="action-icon">${icon('arrowLeft', 17)}</span><span>Save & exit to menu</span></button>
         </div>
       </div>`;
@@ -790,6 +854,7 @@ Object.assign(UI.prototype, {
         else if (action === 'help') { modal.close(); this.openHelp(); }
         else if (action === 'save') { await this.saveNow(); }
         else if (action === 'new') { modal.close(); this.confirmNewGame(); }
+        else if (action === 'leave-online') { modal.close(); this.onlineLeave?.(); }
         else if (action === 'exit') { await this.saveNow(); modal.close(); this.screen = 'landing'; this.render(); }
       });
     });
@@ -869,14 +934,15 @@ Object.assign(UI.prototype, {
   // ---------------------------------------------------------------------------
 
   interactionAdapter() {
+    const activeIsBot = () => Boolean(this.isBotPlayer?.(this.game?.state?.active));
     return {
-      chooseTargets: (reqs, opts) => this.chooseTargets(reqs, opts),
-      chooseCards: (opts) => this.chooseCards(opts),
-      chooseNumber: (opts) => this.chooseNumber(opts),
-      chooseOption: (opts) => this.chooseOption(opts),
-      chooseLibraryCard: (opts) => this.chooseLibraryCard(opts),
-      scry: (opts) => this.scry(opts),
-      surveil: (opts) => this.surveil(opts),
+      chooseTargets: (reqs, opts = {}) => (this.isBotPlayer?.(opts.controller) ? this.botChooseTargets(reqs, opts) : this.chooseTargets(reqs, opts)),
+      chooseCards: (opts = {}) => (this.isBotPlayer?.(opts.controller) ? this.botChooseCards(opts) : this.chooseCards(opts)),
+      chooseNumber: (opts = {}) => (opts.controller != null ? this.isBotPlayer?.(opts.controller) : activeIsBot()) ? this.botChooseNumber(opts) : this.chooseNumber(opts),
+      chooseOption: (opts = {}) => (opts.controller != null ? this.isBotPlayer?.(opts.controller) : activeIsBot()) ? this.botChooseOption(opts) : this.chooseOption(opts),
+      chooseLibraryCard: (opts = {}) => (this.isBotPlayer?.(opts.player) ? this.botChooseLibraryCard(opts) : this.chooseLibraryCard(opts)),
+      scry: (opts = {}) => (this.isBotPlayer?.(opts.player) ? this.botRearrange(opts) : this.scry(opts)),
+      surveil: (opts = {}) => (this.isBotPlayer?.(opts.player) ? this.botRearrange(opts) : this.surveil(opts)),
     };
   },
 
