@@ -139,7 +139,16 @@ export class UI {
 
   loadSetup() {
     const saved = readJson(SETUP_KEY, null);
-    if (saved?.players?.length) return saved;
+    if (saved?.players?.length) {
+      saved.players = saved.players.map((player) => ({
+        ...player,
+        bot: Boolean(player.bot),
+        botDifficulty: player.botDifficulty || 'normal',
+      }));
+      saved.settings ||= {};
+      if (saved.settings.botSpeed == null) saved.settings.botSpeed = 'normal';
+      return saved;
+    }
     return this.defaultSetup(2);
   }
 
@@ -148,7 +157,7 @@ export class UI {
     return {
       playerCount: count,
       startingLife: 'auto',
-      settings: { autoTap: true, revealHands: false, passDevice: false, autoResolve: false, sound: true },
+      settings: { autoTap: true, revealHands: false, passDevice: false, autoResolve: false, sound: true, botSpeed: 'normal' },
       players: Array.from({ length: count }, (_, index) => ({
         name: DEFAULT_NAMES[index],
         deckId: demoIds[index],
@@ -156,6 +165,8 @@ export class UI {
         mat: DEFAULT_MAT[index],
         sleeve: DEFAULT_SLEEVE[index],
         color: PLAYER_COLORS[index],
+        bot: false,
+        botDifficulty: 'normal',
       })),
     };
   }
@@ -248,6 +259,7 @@ export class UI {
           </div>
           <div class="landing-nav-right">
             <span class="nav-pill">${icon('users', 14)} 2–4 players</span>
+            <span class="nav-pill">${icon('sparkles', 14)} Offline bots</span>
             <span class="nav-pill">${icon('cards', 14)} ManaBox ready</span>
           </div>
         </header>
@@ -255,16 +267,17 @@ export class UI {
           <div class="hero-copy">
             <div class="eyebrow"><span class="eyebrow-line"></span> A tabletop for planeswalkers</div>
             <h1>Gather your<br><em>planeswalkers.</em></h1>
-            <p class="hero-lede">A complete hotseat Magic table for two to four players. Import your ManaBox decks, sleeve your cards, roll out a playmat, and settle it around one screen.</p>
+            <p class="hero-lede">A complete hotseat Magic table for two to four players — or a solo practice match against offline bots. Import your ManaBox decks, sleeve your cards, roll out a playmat, and settle it around one screen.</p>
             <div class="hero-actions">
-              <button class="btn btn-primary btn-hero" data-action="quick-play">${icon('play', 18)} Play</button>
-              <button class="btn btn-ghost btn-hero" data-action="setup">${icon('settings', 18)} Set Up Table</button>
+              <button class="btn btn-primary btn-hero" data-action="quick-practice">${icon('sparkles', 18)} Practice vs Bot</button>
+              <button class="btn btn-ghost btn-hero" data-action="quick-play">${icon('users', 18)} Hotseat Demo</button>
+              <button class="btn btn-quiet btn-hero" data-action="setup">${icon('settings', 18)} Set Up Table</button>
               ${hasSave ? `<button class="btn btn-quiet btn-hero" data-action="continue-game">${icon('save', 18)} Continue</button>` : ''}
             </div>
             <div class="hero-features">
               <div class="feature"><span>${icon('upload', 18)}</span><div><b>Your decks</b><small>Paste or upload ManaBox text / CSV</small></div></div>
               <div class="feature"><span>${icon('image', 18)}</span><div><b>Your table</b><small>Upload playmats & card sleeves</small></div></div>
-              <div class="feature"><span>${icon('sword', 18)}</span><div><b>Real rules</b><small>Mana, stack, combat, commander tax</small></div></div>
+              <div class="feature"><span>${icon('sparkles', 18)}</span><div><b>Bots & rules</b><small>Solo practice with automated turns</small></div></div>
             </div>
           </div>
           <div class="hero-art" aria-hidden="true">
@@ -336,6 +349,7 @@ export class UI {
               <h2>Table summary</h2>
               <div class="summary-list">
                 <div><span>Players</span><b>${setup.playerCount}</b></div>
+                <div><span>Controllers</span><b>${setup.players.slice(0, setup.playerCount).filter((p) => p.bot).length ? `${setup.players.slice(0, setup.playerCount).filter((p) => !p.bot).length} human · ${setup.players.slice(0, setup.playerCount).filter((p) => p.bot).length} bot` : 'All human · hotseat'}</b></div>
                 <div><span>Starting life</span><b>${setup.startingLife === 'auto' ? (setup.players.some((p) => p.deck?.commander?.length) ? '40 · Commander' : '20') : setup.startingLife}</b></div>
                 <div><span>Decks</span><b>${setup.players.slice(0, setup.playerCount).map((p) => p.deck?.name || '—').join(' · ')}</b></div>
                 <div><span>Format</span><b>Free-for-all</b></div>
@@ -355,11 +369,12 @@ export class UI {
                 ${this.toggleRow('sound', 'Table sounds', 'Soft clicks and chimes for actions.')}
               </div>
               <button class="btn btn-primary btn-start" data-action="start-game">${icon('play', 18)} Start Game</button>
+              <button class="btn btn-ghost btn-start btn-practice-setup" data-action="practice-seats">${icon('sparkles', 17)} Fill empty seats with bots</button>
               <p class="summary-hint">Tip: import a deck with the <b>Import</b> button on any seat. ManaBox text and CSV both work.</p>
             </div>
             <div class="panel note-panel">
-              <div class="note-icon">${icon('info', 18)}</div>
-              <div><b>Hotseat play</b><p>One screen, up to four players. The active player's hand appears in the bottom dock; tap any opponent's hand pile to reveal it for responses.</p></div>
+              <div class="note-icon">${icon('sparkles', 18)}</div>
+              <div><b>Hotseat or solo practice</b><p>Set each seat to Human or Bot. Human seats pass one screen; bot seats play their own turns, mulligans, combat and blockers offline.</p></div>
             </div>
           </aside>
         </main>
@@ -375,14 +390,25 @@ export class UI {
       ...this.storedDecks.map((deck) => `<option value="stored:${deck.id}" ${player.deckId === `stored:${deck.id}` ? 'selected' : ''}>${esc(deck.name)}</option>`),
     ].join('');
     return `
-      <article class="player-config" data-player-config="${index}" style="--pc:${player.color}">
+      <article class="player-config ${player.bot ? 'is-bot' : ''}" data-player-config="${index}" style="--pc:${player.color}">
         <div class="pc-head">
           <div class="pc-avatar">${firstInitial(player.name)}</div>
           <div class="pc-title">
-            <span class="pc-seat">Seat ${index + 1}</span>
+            <span class="pc-seat">Seat ${index + 1}${player.bot ? ' · Bot' : ' · Human'}</span>
             <input class="name-input" data-field="name" data-player="${index}" value="${esc(player.name)}" maxlength="24" aria-label="Player name">
           </div>
           <span class="pc-color" style="background:${player.color}"></span>
+        </div>
+        <div class="pc-controller">
+          <div class="pc-controller-btns">
+            <button class="pc-mode ${!player.bot ? 'is-active' : ''}" data-action="set-controller" data-player="${index}" data-bot="0">${icon('users', 13)} Human</button>
+            <button class="pc-mode ${player.bot ? 'is-active' : ''}" data-action="set-controller" data-player="${index}" data-bot="1">${icon('sparkles', 13)} Bot</button>
+          </div>
+          ${player.bot ? `<select class="pc-difficulty" data-field="bot-difficulty" data-player="${index}" aria-label="Bot difficulty">
+            <option value="casual" ${player.botDifficulty === 'casual' ? 'selected' : ''}>Casual</option>
+            <option value="normal" ${player.botDifficulty !== 'casual' && player.botDifficulty !== 'sharp' ? 'selected' : ''}>Normal</option>
+            <option value="sharp" ${player.botDifficulty === 'sharp' ? 'selected' : ''}>Sharp</option>
+          </select>` : ''}
         </div>
         <label class="field">
           <span>Deck</span>
@@ -444,6 +470,7 @@ export class UI {
             <span class="turn-number">Turn ${state.turn}</span>
             <span class="turn-dot" style="background:${active?.color || '#d9b56d'}"></span>
             <span class="turn-player">${esc(active?.name || '')}</span>
+            ${active?.bot ? `<span class="bot-chip">${icon('sparkles', 11)} Bot</span>` : ''}
             <span class="turn-phase">${PHASE_LABELS[state.phase] || 'Main 1'}</span>
           </div>
           ${phaseTrackHtml(state)}
@@ -476,6 +503,7 @@ export class UI {
       this.sound('win');
     }
     if (state.winner == null) this._winnerAnnounced = false;
+    this.maybeRunBots?.();
   }
 
   renderSeat(player, index) {
@@ -491,13 +519,13 @@ export class UI {
     const others = battlefield.filter((inst) => !isLandCard(this.game.card(inst.uid)) && !isCreatureCard(this.game.card(inst.uid)));
     const commanderDamage = Object.values(player.commanderDamage || {}).reduce((a, b) => a + b, 0);
     return `
-      <section class="seat seat-${position} ${active ? 'is-active' : ''} ${lost ? 'is-lost' : ''} ${isWinner ? 'is-winner' : ''}" data-seat="${index}" style="--pc:${player.color}">
+      <section class="seat seat-${position} ${active ? 'is-active' : ''} ${lost ? 'is-lost' : ''} ${isWinner ? 'is-winner' : ''} ${player.bot ? 'is-bot' : ''}" data-seat="${index}" style="--pc:${player.color}">
         <div class="seat-playmat" style="background:${matBackground(player.mat)}"></div>
         <div class="seat-scrim"></div>
         <header class="seat-head" data-player-head="${index}">
           <div class="seat-avatar" style="--pc:${player.color}">${firstInitial(player.name)}${active ? '<span class="active-pulse"></span>' : ''}</div>
           <div class="seat-id">
-            <span class="seat-name">${esc(player.name)}${isWinner ? ` ${icon('crown', 14)}` : ''}</span>
+            <span class="seat-name">${esc(player.name)}${player.bot ? ` <span class="seat-bot-tag">${icon('sparkles', 9)} BOT</span>` : ''}${isWinner ? ` ${icon('crown', 14)}` : ''}</span>
             <span class="seat-deck">${esc(player.deckName || 'Deck')}${player.deckColors?.length ? ` · ${esc(player.deckColors.join(''))}` : ''}</span>
           </div>
           <div class="life-control" data-player="${index}">
@@ -515,6 +543,7 @@ export class UI {
           </div>
           <div class="seat-flags">
             ${active ? '<span class="flag active-flag">Active</span>' : ''}
+            ${player.bot ? `<span class="flag bot-flag">${icon('sparkles', 9)} Bot</span>` : ''}
             ${lost ? '<span class="flag lost-flag">Out</span>' : ''}
             ${commanderDamage ? `<span class="flag dmg-flag" title="Commander damage">${icon('sword', 11)} ${commanderDamage}</span>` : ''}
             ${player.landsPlayed >= this.game.maxLands(index) ? '<span class="flag land-flag">Land used</span>' : ''}
@@ -527,7 +556,7 @@ export class UI {
           <div class="battle-row row-other" data-scroll-key="seat-${index}-other">${others.length ? others.map((inst) => this.renderCard(inst, { context: 'board' })).join('') : '<span class="row-empty">Artifacts & enchantments</span>'}</div>
         </div>
         <footer class="seat-foot">
-          <span class="seat-status">${lost ? 'Eliminated' : active ? `${PHASE_LABELS[state.phase] || ''}` : isSelf ? 'Ready' : 'Waiting'}</span>
+          <span class="seat-status">${lost ? 'Eliminated' : active ? (player.bot ? 'Bot thinking…' : `${PHASE_LABELS[state.phase] || ''}`) : isSelf ? 'Ready' : 'Waiting'}</span>
           <span class="seat-land">Land drop ${player.landsPlayed}/${this.game.maxLands(index)}</span>
         </footer>
       </section>`;
@@ -560,19 +589,23 @@ export class UI {
         </div>`;
     }
     if (state.combat) return this.renderCombatCenter();
+    const activeBot = Boolean(state.players[state.active]?.bot);
+    const paused = Boolean(state.settings?.botsPaused);
     return `
-      <div class="table-center turn-center">
-        <div class="center-sigil">${icon('logo', 28)}</div>
+      <div class="table-center turn-center ${activeBot ? 'is-bot-turn' : ''}">
+        <div class="center-sigil">${icon(activeBot ? 'sparkles' : 'logo', 28)}</div>
         <div class="center-turn">Turn ${state.turn}</div>
-        <div class="center-player" style="--pc:${state.players[state.active]?.color}">${esc(state.players[state.active]?.name || '')}</div>
+        <div class="center-player" style="--pc:${state.players[state.active]?.color}">${esc(state.players[state.active]?.name || '')}${activeBot ? ' · Bot' : ''}</div>
         <div class="center-phase">${PHASE_LABELS[state.phase] || ''}</div>
         <div class="center-actions">
-          ${state.phase === 'main1' ? `<button class="btn btn-primary" data-action="next-phase">${icon('sword', 16)} Combat</button>` : ''}
-          ${state.phase === 'combat' ? `<button class="btn btn-primary" data-action="next-phase">${icon('chevron', 16)} Main 2</button>` : ''}
-          ${state.phase === 'main2' ? `<button class="btn btn-primary" data-action="next-phase">${icon('flag', 16)} End Turn</button>` : ''}
-          <button class="btn btn-ghost" data-action="end-turn">End Turn</button>
+          ${activeBot
+            ? `<button class="btn ${paused ? 'btn-primary' : 'btn-ghost'}" data-action="${paused ? 'resume-bots' : 'pause-bots'}">${icon(paused ? 'play' : 'pause', 16)} ${paused ? 'Resume bots' : 'Pause bots'}</button>`
+            : `${state.phase === 'main1' ? `<button class="btn btn-primary" data-action="next-phase">${icon('sword', 16)} Combat</button>` : ''}
+              ${state.phase === 'combat' ? `<button class="btn btn-primary" data-action="next-phase">${icon('chevron', 16)} Main 2</button>` : ''}
+              ${state.phase === 'main2' ? `<button class="btn btn-primary" data-action="next-phase">${icon('flag', 16)} End Turn</button>` : ''}
+              <button class="btn btn-ghost" data-action="end-turn">End Turn</button>`}
         </div>
-        <div class="center-hint">${state.phase === 'main1' ? 'Play a land, cast spells, then declare attackers.' : 'Click a card to open its actions.'}</div>
+        <div class="center-hint">${activeBot ? (paused ? 'Bots are paused. Resume when you are ready.' : 'The bot is choosing its next action.') : state.phase === 'main1' ? 'Play a land, cast spells, then declare attackers.' : 'Click a card to open its actions.'}</div>
       </div>`;
   }
 
@@ -583,6 +616,17 @@ export class UI {
     const defender = state.players[combat.defender];
     const attackers = combat.attackers.map((id) => this.game.inst(id)).filter(Boolean);
     if (combat.step === 'declare') {
+      if (active?.bot) {
+        return `
+          <div class="table-center combat-center is-bot-combat">
+            <div class="combat-title">${icon('sparkles', 16)} ${esc(active.name)} is attacking</div>
+            <div class="combat-sub">The bot is choosing attackers${state.players.length > 2 ? ' and a defender' : ''}.</div>
+            <div class="bot-mulligan-anim">${icon('sword', 30)}<span></span></div>
+            <div class="combat-actions">
+              <button class="btn btn-ghost btn-sm" data-action="pause-bots">${icon('pause', 15)} Pause bots</button>
+            </div>
+          </div>`;
+      }
       const eligible = this.game.battlefield(state.active).filter((inst) => this.game.canAttack(inst.uid));
       return `
         <div class="table-center combat-center">
@@ -600,10 +644,22 @@ export class UI {
           </div>
         </div>`;
     }
+    if (defender?.bot && active?.bot) {
+      return `
+        <div class="table-center combat-center is-bot-combat">
+          <div class="combat-title">${icon('sparkles', 16)} ${esc(defender.name)} is blocking</div>
+          <div class="combat-sub">The bot is assigning blockers automatically.</div>
+          <div class="bot-mulligan-anim">${icon('shield', 30)}<span></span></div>
+          <div class="combat-actions">
+            <button class="btn btn-ghost btn-sm" data-action="pause-bots">${icon('pause', 15)} Pause bots</button>
+          </div>
+        </div>`;
+    }
+    const botDefender = Boolean(defender?.bot);
     return `
-      <div class="table-center combat-center">
+      <div class="table-center combat-center ${botDefender ? 'is-bot-combat' : ''}">
         <div class="combat-title">${icon('shield', 16)} Assign blockers</div>
-        <div class="combat-sub">${esc(defender?.name)}: tap a blocker, then an attacker. ${this.blockerSelection ? `<b>${esc(this.game.card(this.blockerSelection)?.name)} selected</b>` : ''}</div>
+        <div class="combat-sub">${botDefender ? `${esc(defender?.name)} (bot) has assigned blockers. Resolve combat when you are ready.` : `${esc(defender?.name)}: tap a blocker, then an attacker. ${this.blockerSelection ? `<b>${esc(this.game.card(this.blockerSelection)?.name)} selected</b>` : ''}`}</div>
         <div class="blocker-list">
           ${attackers.map((inst) => {
             const blocks = (combat.blocks[inst.uid] || []).map((id) => this.game.card(id)?.name).filter(Boolean);
@@ -624,6 +680,7 @@ export class UI {
     const state = this.game.state;
     const player = state.players[state.active];
     if (!player || state.mulligan) return '<div class="hand-dock is-empty"></div>';
+    if (player.bot) return this.renderBotHandDock(player);
     const hand = player.hand.map((id) => this.game.inst(id)).filter(Boolean);
     const maxLands = this.game.maxLands(player.id);
     return `
@@ -722,6 +779,20 @@ export class UI {
     const state = this.game.state;
     const player = this.game.mulliganPlayer();
     if (!player) return '';
+    if (player.bot) {
+      return `
+        <div class="overlay mulligan-overlay">
+          <div class="mulligan-card bot-mulligan-card">
+            <div class="eyebrow"><span class="eyebrow-line"></span> Opening hand</div>
+            <h2>${esc(player.name)} is choosing</h2>
+            <p>The bot is checking its opening hand and will keep or mulligan automatically.</p>
+            <div class="bot-mulligan-anim">${icon('bot', 38)}<span></span></div>
+            <div class="mulligan-actions">
+              <button class="btn btn-ghost" data-action="pause-bots">${icon('pause', 16)} Pause bots</button>
+            </div>
+          </div>
+        </div>`;
+    }
     const hand = this.game.hand(player.id);
     const needBottom = player.mulligans;
     return `
@@ -926,6 +997,12 @@ export class UI {
       this.setup.startingLife = el.value === 'auto' ? 'auto' : Number(el.value);
       this.saveSetup();
       this.render();
+    } else if (el.matches('[data-field="bot-difficulty"]')) {
+      const index = Number(el.dataset.player);
+      if (this.setup.players[index]) {
+        this.setup.players[index].botDifficulty = el.value;
+        this.saveSetup();
+      }
     } else if (el.matches('[data-file="deck-import"]')) {
       const file = el.files?.[0];
       if (file) this.readDeckFile(file);
@@ -978,6 +1055,40 @@ export class UI {
         break;
       case 'quick-play':
         await this.startDemo();
+        break;
+      case 'quick-practice':
+        await this.startPractice(2);
+        break;
+      case 'practice-seats':
+        this.setup.players.forEach((player, index) => {
+          if (index === 0) player.bot = false;
+          else if (index < this.setup.playerCount) player.bot = true;
+        });
+        this.saveSetup();
+        this.render();
+        this.toast('Seats 2+ are now bots. Start when ready.');
+        break;
+      case 'set-controller':
+        if (this.setup.players[Number(el.dataset.player)]) {
+          this.setup.players[Number(el.dataset.player)].bot = el.dataset.bot === '1';
+          this.saveSetup();
+          this.render();
+        }
+        break;
+      case 'pause-bots':
+        this.pauseBots();
+        break;
+      case 'resume-bots':
+        this.resumeBots();
+        break;
+      case 'bot-speed':
+        if (this.game) {
+          this.game.state.settings.botSpeed = el.dataset.speed || 'normal';
+          this.persist();
+        }
+        this.setup.settings.botSpeed = el.dataset.speed || 'normal';
+        this.saveSetup();
+        this.render();
         break;
       case 'setup':
         this.screen = 'setup';
@@ -1059,6 +1170,7 @@ export class UI {
         await this.game.declareAttackers([], null);
         this.attackerSelection.clear();
         this.render();
+        this.maybeRunBots?.();
         break;
       case 'resolve-combat':
         await this.resolveCombat();
@@ -1074,6 +1186,7 @@ export class UI {
       case 'mulligan-redraw':
         this.game.mulliganRedraw();
         this.render();
+        this.maybeRunBots?.();
         break;
       case 'cancel-target':
         this.cancelTargeting();

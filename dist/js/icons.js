@@ -3,6 +3,8 @@
 const PATHS = {
   logo: '<path d="M12 2 4 6v6c0 5 3.4 8.4 8 10 4.6-1.6 8-5 8-10V6l-8-4Z"/><path d="m9 11 2 2 4-5"/>',
   play: '<path d="M8 5v14l11-7L8 5Z"/>',
+  pause: '<path d="M8 5h3v14H8zM13 5h3v14h-3z"/>',
+  bot: '<rect x="4" y="7" width="16" height="12" rx="4"/><path d="M12 3v4M8 12h.01M16 12h.01M9 16h6M2 12h2m16 0h2"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   minus: '<path d="M5 12h14"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',

@@ -81,6 +81,7 @@ Object.assign(UI.prototype, {
       this.render();
       this.persist();
       this.sound('draw');
+      this.maybeRunBots?.();
     } catch (error) {
       console.error(error);
       this.toast('Could not start the demo. Check the browser console.', { type: 'error' });
@@ -121,9 +122,56 @@ Object.assign(UI.prototype, {
       this.render();
       this.persist();
       this.sound('draw');
+      this.maybeRunBots?.();
     } catch (error) {
       console.error(error);
       this.toast('Could not start the game. Check the browser console.', { type: 'error' });
+    } finally {
+      this._starting = false;
+    }
+  },
+
+  async startPractice(count = 2) {
+    if (this._starting) return;
+    this._starting = true;
+    try {
+      const demoIds = ['crimson-rush', 'verdant-pact', 'tidebound-court', 'radiant-choir'];
+      const names = ['You', 'Rival Bot', 'Mira Bot', 'Kael Bot'];
+      const players = Array.from({ length: Math.max(2, Math.min(4, count)) }, (_, index) => ({
+        name: names[index],
+        deck: getDemoDeck(demoIds[index]),
+        mat: ['mat-obsidian', 'mat-grove', 'mat-tide', 'mat-ivory'][index],
+        sleeve: ['sleeve-midnight', 'sleeve-verdant', 'sleeve-azure', 'sleeve-ivory'][index],
+        color: ['#e2776b', '#83c99a', '#7fb7e8', '#d9b56d'][index],
+        bot: index > 0,
+        botDifficulty: index > 0 ? 'normal' : 'normal',
+      }));
+      const entries = players.flatMap((player) => player.deck.entries);
+      const missing = entries.filter((entry) => !this.carddb.find(entry));
+      if (missing.length) await this.showFetchProgress(missing, 'Preparing the practice table');
+      const state = createGameState({
+        players,
+        startingLife: 'auto',
+        settings: { ...this.setup.settings, passDevice: false, botsPaused: false, botSpeed: 'normal' },
+        carddb: this.carddb,
+      });
+      this.game = new Game(state, {
+        onChange: () => this.render(),
+        interact: this.interactionAdapter(),
+      });
+      this.screen = 'game';
+      this.attackerSelection.clear();
+      this.blockerSelection = null;
+      this.targeting = null;
+      this._winnerAnnounced = false;
+      this.render();
+      this.persist();
+      this.sound('draw');
+      this.toast('Offline practice: you versus the bots.');
+      this.maybeRunBots?.();
+    } catch (error) {
+      console.error(error);
+      this.toast('Could not start practice. Check the browser console.', { type: 'error' });
     } finally {
       this._starting = false;
     }
@@ -139,12 +187,18 @@ Object.assign(UI.prototype, {
         interact: this.interactionAdapter(),
       });
       this.game.state.settings ||= { autoTap: true, revealHands: false, passDevice: false, autoResolve: false, sound: true };
+      this.game.state.settings.botSpeed ||= 'normal';
+      for (const player of this.game.state.players) {
+        player.bot = Boolean(player.bot);
+        player.botDifficulty ||= 'normal';
+      }
       this.screen = 'game';
       this.attackerSelection.clear();
       this.blockerSelection = null;
       this.targeting = null;
       this.render();
       this.toast('Saved game restored.');
+      this.maybeRunBots?.();
     } catch (error) {
       console.error(error);
       this.toast('That saved game could not be restored.', { type: 'error' });
@@ -183,7 +237,13 @@ Object.assign(UI.prototype, {
       mat: ['mat-obsidian', 'mat-grove', 'mat-tide', 'mat-ivory'][index],
       sleeve: ['sleeve-midnight', 'sleeve-verdant', 'sleeve-azure', 'sleeve-ivory'][index],
       color: ['#e2776b', '#83c99a', '#7fb7e8', '#d9b56d'][index],
+      bot: false,
+      botDifficulty: 'normal',
     });
+    for (const player of this.setup.players) {
+      player.bot = Boolean(player.bot);
+      player.botDifficulty ||= 'normal';
+    }
     this.saveSetup();
     this.render();
   },
@@ -203,6 +263,7 @@ Object.assign(UI.prototype, {
     this.blockerSelection = null;
     this.render();
     this.persist();
+    this.maybeRunBots?.();
   },
 
   async endTurn() {
@@ -221,6 +282,7 @@ Object.assign(UI.prototype, {
       const next = this.game.state.players[this.game.state.active];
       this.openPassDevice(next);
     }
+    this.maybeRunBots?.();
   },
 
   async resolveStack() {
@@ -230,6 +292,7 @@ Object.assign(UI.prototype, {
     else this.sound('play');
     this.render();
     this.persist();
+    this.maybeRunBots?.();
   },
 
   async resolveAll() {
@@ -237,6 +300,7 @@ Object.assign(UI.prototype, {
     await this.game.resolveAll();
     this.render();
     this.persist();
+    this.maybeRunBots?.();
   },
 
   async mulliganKeep() {
@@ -258,6 +322,7 @@ Object.assign(UI.prototype, {
     await this.game.mulliganKeep(bottom);
     this.render();
     this.persist();
+    this.maybeRunBots?.();
   },
 
   toggleAttacker(uid) {
@@ -273,6 +338,7 @@ Object.assign(UI.prototype, {
     this.attackerSelection.clear();
     this.render();
     this.persist();
+    this.maybeRunBots?.();
   },
 
   async resolveCombat() {
@@ -283,6 +349,7 @@ Object.assign(UI.prototype, {
     this.render();
     this.persist();
     this.sound('combat');
+    this.maybeRunBots?.();
   },
 
   handleCardClick(uid, event) {
@@ -773,6 +840,17 @@ Object.assign(UI.prototype, {
           ${this.menuToggle('revealHands', 'Reveal hands on table', settings.revealHands)}
           ${this.menuToggle('sound', 'Table sounds', settings.sound)}
         </div>
+        ${this.game.state.players.some((player) => player.bot) ? `<div class="menu-section">
+          <div class="menu-section-title">Bots</div>
+          ${this.menuToggle('botsPaused', 'Pause bots', settings.botsPaused)}
+          <div class="bot-speed-row">
+            <span>Bot speed</span>
+            <div class="bot-speed-btns">
+              ${['fast', 'normal', 'slow'].map((speed) => `<button class="bot-speed-btn ${(settings.botSpeed || 'normal') === speed ? 'is-active' : ''}" data-bot-speed="${speed}">${speed}</button>`).join('')}
+            </div>
+          </div>
+          <p class="menu-note">Bots play their own turns, mulligans, combat and blockers offline.</p>
+        </div>` : ''}
         <div class="menu-section">
           <div class="menu-section-title">Game</div>
           <button class="action-row" data-menu-action="save"><span class="action-icon">${icon('save', 17)}</span><span>Save now</span></button>
@@ -798,6 +876,18 @@ Object.assign(UI.prototype, {
         const key = button.dataset.menuToggle;
         this.game.state.settings[key] = !this.game.state.settings[key];
         if (key === 'sound') this.soundEnabled = this.game.state.settings.sound;
+        modal.close();
+        this.render();
+        this.openMenu();
+        this.persist();
+        if (key === 'botsPaused' && !this.game.state.settings.botsPaused) this.maybeRunBots?.();
+      });
+    });
+    modal.el.querySelectorAll('[data-bot-speed]').forEach((button) => {
+      button.addEventListener('click', () => {
+        this.game.state.settings.botSpeed = button.dataset.botSpeed;
+        this.setup.settings.botSpeed = button.dataset.botSpeed;
+        this.saveSetup();
         modal.close();
         this.render();
         this.openMenu();
@@ -870,13 +960,27 @@ Object.assign(UI.prototype, {
 
   interactionAdapter() {
     return {
-      chooseTargets: (reqs, opts) => this.chooseTargets(reqs, opts),
-      chooseCards: (opts) => this.chooseCards(opts),
-      chooseNumber: (opts) => this.chooseNumber(opts),
-      chooseOption: (opts) => this.chooseOption(opts),
-      chooseLibraryCard: (opts) => this.chooseLibraryCard(opts),
-      scry: (opts) => this.scry(opts),
-      surveil: (opts) => this.surveil(opts),
+      chooseTargets: (reqs, opts = {}) => this.isBotPlayer(opts.controller ?? this.game?.state.active)
+        ? this.botChooseTargets(reqs, opts)
+        : this.chooseTargets(reqs, opts),
+      chooseCards: (opts = {}) => this.isBotPlayer(opts.controller ?? this.game?.state.active)
+        ? this.botChooseCards(opts)
+        : this.chooseCards(opts),
+      chooseNumber: (opts = {}) => this.isBotPlayer(opts.controller ?? this.game?.state.active)
+        ? this.botChooseNumber(opts)
+        : this.chooseNumber(opts),
+      chooseOption: (opts = {}) => this.isBotPlayer(opts.controller ?? this.game?.state.active)
+        ? this.botChooseOption(opts)
+        : this.chooseOption(opts),
+      chooseLibraryCard: (opts = {}) => this.isBotPlayer(opts.player ?? this.game?.state.active)
+        ? this.botChooseLibraryCard(opts)
+        : this.chooseLibraryCard(opts),
+      scry: (opts = {}) => this.isBotPlayer(opts.player ?? this.game?.state.active)
+        ? this.botScry(opts)
+        : this.scry(opts),
+      surveil: (opts = {}) => this.isBotPlayer(opts.player ?? this.game?.state.active)
+        ? this.botScry(opts)
+        : this.surveil(opts),
     };
   },
 

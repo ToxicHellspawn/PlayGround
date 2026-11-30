@@ -1,4 +1,14 @@
-# PlayGround
+# Arcana Table
+
+A local-first Magic: The Gathering tabletop for two to four players, with hotseat play and offline bot practice. Everything runs in the browser with no build step or dependencies.
+
+- **Hotseat or solo:** set any seat to Human or Bot. Bots handle mulligans, lands, spells, attackers, blockers, and cleanup automatically.
+- **Your decks:** paste a ManaBox export, upload a text/CSV deck list, or start from the demo decks.
+- **Your table:** upload playmats and card sleeves; choices are saved locally.
+- **Real table flow:** turn phases, mana, the stack, targeting, combat, life, commander tax, and a persistent local game.
+- **Offline-friendly:** card data is cached locally, with a built-in demo card set as a fallback.
+
+Start the table with `./start.sh` and open the served URL. Use **Practice vs Bot** on the landing page for a one-click solo game, or **Set Up Table** to mix human and bot seats.
 
 <!-- omgithub:readme:start -->
 ## 🚀 Build, play, and remix with OMGithub

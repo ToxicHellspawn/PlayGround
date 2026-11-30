@@ -542,6 +542,7 @@ export class Game {
     let xValue = x;
     if (cost.X > 0 && xValue == null) {
       xValue = await this.interact.chooseNumber?.({
+        controller: inst.controller,
         title: `Cast ${card.name}`,
         prompt: 'Choose a value for X.',
         min: 0,
@@ -560,6 +561,7 @@ export class Game {
         controller: inst.controller,
         sourceUid: uidValue,
         sourceName: card.name,
+        effects,
         title: `Cast ${card.name}`,
       });
       if (!chosenTargets) return { ok: false, cancelled: true };
@@ -651,6 +653,7 @@ export class Game {
           controller: item.controller,
           sourceUid: item.uid,
           sourceName: item.name,
+          effects: item.effects,
           title: `Resolve ${item.name}`,
         });
         if (!targets) {
@@ -701,6 +704,7 @@ export class Game {
           controller: item.controller,
           sourceUid: item.sourceUid,
           sourceName: item.name,
+          effects: item.effects,
           title: `Resolve ${item.name}`,
         });
         if (!targets) {
@@ -1109,6 +1113,7 @@ export class Game {
         let colors = effect.colors || [];
         if (effect.any && this.interact.chooseOption) {
           const choice = await this.interact.chooseOption({
+            controller,
             title: `${sourceName}: Add mana`,
             prompt: 'Choose a color.',
             options: ['W', 'U', 'B', 'R', 'G'].map((c) => ({ label: c, value: c })),
@@ -1896,6 +1901,7 @@ export class Game {
         controller: inst.controller,
         sourceUid: uidValue,
         sourceName: card.name,
+        effects: ability.effects,
         title: `${card.name} — activate`,
       });
       if (!targets) return { ok: false, cancelled: true };
@@ -1915,6 +1921,7 @@ export class Game {
     const inst = this.inst(uidValue);
     if (!inst || inst.token?.special !== 'treasure') return;
     const color = await this.interact.chooseOption?.({
+      controller: inst.controller,
       title: 'Treasure',
       prompt: 'Choose a color of mana.',
       options: ['W', 'U', 'B', 'R', 'G'].map((c) => ({ label: c, value: c })),
@@ -1969,6 +1976,8 @@ export function createGameState(config) {
       commanderDamage: {},
       prevent: 0,
       revealed: false,
+      bot: Boolean(configPlayer.bot),
+      botDifficulty: configPlayer.botDifficulty || 'normal',
     };
   });
   const state = {
@@ -1993,6 +2002,8 @@ export function createGameState(config) {
       passDevice: Boolean(config.settings?.passDevice),
       autoResolve: Boolean(config.settings?.autoResolve),
       sound: config.settings?.sound !== false,
+      botsPaused: Boolean(config.settings?.botsPaused),
+      botSpeed: config.settings?.botSpeed || 'normal',
     },
     started: false,
   };
