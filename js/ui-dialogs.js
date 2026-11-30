@@ -7,7 +7,7 @@ import {
   MATS, SLEEVES, matById, matBackground, saveUploadedAsset, sleeveAccent, sleeveBackground,
   sleeveById,
 } from './assets.js';
-import { deckStats, normalizeImportedDeck, parseManaBox } from './decks.js';
+import { deckStats, normalizeImportedDeck, parseManaBox, withAutoCommander } from './decks.js';
 
 function importPreviewHtml(parsed, name) {
   if (!parsed) {
@@ -121,7 +121,7 @@ Object.assign(UI.prototype, {
           <div class="import-heading">
             <span class="eyebrow"><span class="eyebrow-line"></span> ManaBox, CSV, or plain text</span>
             <h3>Import a deck for ${esc(this.setup.players[playerIndex]?.name || `Seat ${playerIndex + 1}`)}</h3>
-            <p>Paste a deck list, or upload a <b>.txt</b>, <b>.csv</b>, or ManaBox export. Sections named Commander and Sideboard are detected automatically.</p>
+            <p>Paste a deck list, or upload a <b>.txt</b>, <b>.csv</b>, or ManaBox export. Sections named Commander and Sideboard are detected automatically, and a commander is chosen for you if the list has none.</p>
           </div>
           <label class="field import-name-field">
             <span>Deck name</span>
@@ -211,7 +211,7 @@ Object.assign(UI.prototype, {
     }
   },
 
-  commitDeckImport() {
+  async commitDeckImport() {
     const parsed = this.importState?.parsed;
     if (!parsed?.ok) {
       this.toast('Add at least one card before importing.', { type: 'error' });
@@ -219,7 +219,11 @@ Object.assign(UI.prototype, {
     }
     const nameInput = document.querySelector('[data-import-name]');
     const name = nameInput?.value.trim() || parsed.name || 'Imported Deck';
-    const deck = normalizeImportedDeck(parsed, name);
+    const imported = normalizeImportedDeck(parsed, name);
+    const entries = [...(imported.entries || []), ...(imported.commander || [])];
+    const missing = entries.filter((entry) => !this.carddb.find(entry));
+    if (missing.length) await this.showFetchProgress(missing, 'Preparing your deck');
+    const deck = withAutoCommander(imported, this.carddb);
     this.storedDecks = [deck, ...this.storedDecks.filter((entry) => entry.name !== deck.name || entry.source !== 'import')].slice(0, 40);
     this.saveDecks();
     const player = this.setup.players[this.importState.player];
