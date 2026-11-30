@@ -6,6 +6,7 @@ import { registerDemoCards } from './decks.js';
 import { UI } from './ui.js';
 import './ui-actions.js';
 import './ui-dialogs.js';
+import './bots.js';
 
 async function boot() {
   carddb.load();
