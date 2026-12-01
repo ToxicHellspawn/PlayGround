@@ -1,7 +1,7 @@
 // Gameplay-facing UI methods (actions, piles, combat, target selection, menus).
 
 import { UI } from './ui.js';
-import { $, $$, clamp, esc, formatTime, isCreatureCard, isLandCard, manaPip, renderMana } from './util.js';
+import { $, $$, clamp, esc, formatTime, isCreatureCard, isLandCard, manaPip, manaValue, renderMana } from './util.js';
 import { icon } from './icons.js';
 import {
   clearGameState, matById, matBackground, saveGameState, sleeveBackground, sleeveById,
@@ -40,6 +40,7 @@ function cardDetailHtml(card, inst = null, game = null) {
   const pips = card.mana_cost ? renderMana(card.mana_cost) : '';
   const pt = card.power != null ? `${card.power}/${card.toughness}` : '';
   const colors = (card.color_identity || []).map((c) => manaPip(c)).join('');
+  const mv = Number(card.cmc) || manaValue(card.mana_cost) || 0;
   return `
     <div class="card-detail">
       <div class="detail-top">
@@ -47,6 +48,11 @@ function cardDetailHtml(card, inst = null, game = null) {
         <div class="detail-cost">${pips || (inst?.commander ? '<span class="commander-badge">Commander</span>' : '')}</div>
       </div>
       <div class="detail-type">${cardTypeLine(card)} ${pt ? `<b>${esc(pt)}</b>` : ''} ${colors ? `<span class="detail-colors">${colors}</span>` : ''}</div>
+      <div class="detail-facts">
+        <span class="detail-fact"><small>Mana value</small><b>${esc(mv)}</b></span>
+        ${pt ? `<span class="detail-fact"><small>Power / Toughness</small><b>${esc(pt)}</b></span>` : ''}
+        ${card.loyalty != null ? `<span class="detail-fact"><small>Loyalty</small><b>${esc(card.loyalty)}</b></span>` : ''}
+      </div>
       ${card.oracle_text ? `<div class="detail-text">${esc(card.oracle_text)}</div>` : ''}
       ${effects.length ? `<div class="detail-effects">${effects.map((row) => `<div><span>${esc(row.label)}</span><b>${esc(row.value)}</b></div>`).join('')}</div>` : ''}
       ${rules.manual ? `<div class="detail-manual">${icon('info', 14)} This card has a complex or modal effect. Use the manual controls (counters, move card, life) to resolve it.</div>` : ''}
