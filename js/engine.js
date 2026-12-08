@@ -239,12 +239,14 @@ export class Game {
     this.moveCard(uidValue, 'library', { pid: pid ?? inst.owner, silent: true });
   }
 
-  drawCards(pid, n = 1, { reason = 'draw' } = {}) {
+  drawCards(pid, n = 1, { reason = 'draw', eliminate = true } = {}) {
     const player = this.state.players[pid];
     const drawn = [];
     for (let i = 0; i < n; i += 1) {
       if (!player.library.length) {
-        this.lose(pid, 'tried to draw from an empty library');
+        // Nobody can lose from an empty library before the game has started;
+        // opening hands and mulligans are dealt from whatever the deck has.
+        if (eliminate && this.state.started) this.lose(pid, 'tried to draw from an empty library');
         break;
       }
       const id = player.library.shift();
@@ -1781,7 +1783,7 @@ export class Game {
     if (!player) return;
     for (const id of [...player.hand]) this.putOnBottom(id, player.id);
     shuffle(player.library);
-    this.drawCards(player.id, 7, { reason: 'mulligan' });
+    this.drawCards(player.id, 7, { reason: 'mulligan', eliminate: false });
     player.mulligans += 1;
     this.log(`${player.name} took a mulligan (${player.mulligans}).`, { player: player.id });
     this.notify();
@@ -2007,7 +2009,10 @@ export function createGameState(config) {
       game.createInstance(index, entry.card, 'command', { commander: true });
     }
     shuffle(players[index].library);
-    game.drawCards(index, 7, { reason: 'opening hand' });
+    const opening = game.drawCards(index, 7, { reason: 'opening hand', eliminate: false });
+    if (opening.length < 7) {
+      game.log(`${players[index].name} starts with only ${opening.length} card${opening.length === 1 ? '' : 's'} — that deck needs more cards.`, { player: index, type: 'system' });
+    }
   }
   game.log('Opening hands dealt. Mulligan phase begins.', { type: 'system' });
   return state;
