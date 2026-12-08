@@ -1,6 +1,6 @@
 // The rules engine: turn structure, mana, stack, combat, and common card effects.
 
-import { analyzeCard, requirementsFor } from './effects.js';
+import { analyzeCard, effectsForCast, requirementsFor } from './effects.js';
 import { commanderCardList, deckCardList, getDemoDeck, withAutoCommander } from './decks.js';
 import {
   cardType, isCreatureCard, isInstantCard, isLandCard, isPermanentCard, isSorceryCard,
@@ -41,6 +41,20 @@ function parseCost(manaCost) {
 
 function costHasValue(cost) {
   return cost.generic > 0 || cost.X > 0 || cost.hybrid.length > 0 || cost.phyrexian.length > 0 || CARD_COLORS.some((c) => cost[c] > 0);
+}
+
+function addCost(target, extra, times = 1) {
+  if (!target || !extra) return target;
+  const repeats = Math.max(0, Number(times) || 0);
+  for (let i = 0; i < repeats; i += 1) {
+    target.generic += extra.generic || 0;
+    target.X += extra.X || 0;
+    target.C += extra.C || 0;
+    for (const color of CARD_COLORS) target[color] += extra[color] || 0;
+    target.hybrid.push(...(extra.hybrid || []));
+    target.phyrexian.push(...(extra.phyrexian || []));
+  }
+  return target;
 }
 
 function cardIdentity(card) {
@@ -171,6 +185,7 @@ export class Game {
       attachedTo: null,
       attachments: [],
       commander: Boolean(opts.commander),
+      kicked: 0,
       xValue: 0,
       revealed: Boolean(opts.revealed),
       prevent: 0,
@@ -383,7 +398,7 @@ export class Game {
     return max;
   }
 
-  costFor(inst) {
+  costFor(inst, kickerCount = 0) {
     const card = this.card(inst.uid);
     const cost = parseCost(card?.mana_cost || '');
     const player = this.state.players[inst.controller];
@@ -395,16 +410,20 @@ export class Game {
     if (inst.commander && inst.zone === 'command') {
       cost.generic += player.commanderTax?.[card.key] || 0;
     }
+    const kicker = analyzeCard(card).kicker;
+    if (kicker && kickerCount > 0) addCost(cost, parseCost(kicker.cost), kickerCount);
     return cost;
   }
 
-  costDisplay(inst) {
+  costDisplay(inst, kickerCount = 0) {
     const card = this.card(inst.uid);
     let raw = card?.mana_cost || '';
     if (inst.commander && inst.zone === 'command') {
       const tax = this.state.players[inst.controller].commanderTax?.[card.key] || 0;
       if (tax) raw = `{${tax}}${raw}`;
     }
+    const kicker = analyzeCard(card).kicker;
+    if (kicker && kickerCount > 0) raw += kicker.cost.repeat(kickerCount);
     return raw;
   }
 
@@ -526,7 +545,7 @@ export class Game {
     for (const color of COLORS) player.manaPool[color] = Math.max(0, player.manaPool[color]);
   }
 
-  async cast(uidValue, { x = null, targets = null } = {}) {
+  async cast(uidValue, { x = null, targets = null, kickerCount = 0, kicked = false } = {}) {
     const inst = this.inst(uidValue);
     if (!inst) return { ok: false, reason: 'Card not found.' };
     const card = this.card(uidValue);
@@ -540,7 +559,12 @@ export class Game {
     const timingOk = isInstant || hasFlash || (inst.controller === active && ['main1', 'main2'].includes(this.state.phase) && this.state.stack.length === 0);
     if (!timingOk) return { ok: false, reason: 'You cannot cast that right now.' };
 
-    const cost = this.costFor(inst);
+    const kicker = rules.kicker;
+    let kicks = kicker ? Math.max(0, Math.floor(Number(kickerCount) || (kicked ? 1 : 0))) : 0;
+    if (kicker && kicker.type === 'single') kicks = Math.min(1, kicks);
+    if (kicker && kicker.type === 'multi') kicks = Math.min(20, kicks);
+
+    const cost = this.costFor(inst, kicks);
     let xValue = x;
     if (cost.X > 0 && xValue == null) {
       xValue = await this.interact.chooseNumber?.({
@@ -554,7 +578,7 @@ export class Game {
     }
     xValue = Number(xValue) || 0;
 
-    const effects = rules.spell;
+    const effects = effectsForCast(rules, kicks);
     const reqs = requirementsFor(effects);
     let chosenTargets = targets;
     if (reqs.length && !chosenTargets) {
@@ -578,6 +602,7 @@ export class Game {
     inst.zone = 'stack';
     inst.controller = inst.controller;
     inst.tapped = false;
+    inst.kicked = kicks;
     const item = {
       id: uid('stack'),
       kind: 'spell',
@@ -589,6 +614,7 @@ export class Game {
       targets: chosenTargets || [],
       x: xValue,
       cost,
+      kicked: kicks,
       text: card.oracle_text || '',
       countered: false,
       isCommander: Boolean(inst.commander),
@@ -598,7 +624,8 @@ export class Game {
       player.commanderTax[card.key] = (player.commanderTax[card.key] || 0) + 2;
       inst.commander = true;
     }
-    this.log(`${player.name} cast ${card.name}${xValue ? ` (X=${xValue})` : ''}.`, { player: inst.controller, type: 'cast' });
+    const kickNote = kicks > 1 ? ` (kicked ${kicks} times)` : kicks === 1 ? ' (kicked)' : '';
+    this.log(`${player.name} cast ${card.name}${xValue ? ` (X=${xValue})` : ''}${kickNote}.`, { player: inst.controller, type: 'cast' });
     await this.fireCastTriggers(inst.controller, card, isInstant);
     this.notify();
     return { ok: true, stack: item };
@@ -674,6 +701,7 @@ export class Game {
           if (target?.kind === 'card' && this.inst(target.uid)) {
             this.moveCard(item.uid, 'battlefield', { silent: true });
             const aura = this.inst(item.uid);
+            aura.kicked = item.kicked || 0;
             aura.attachedTo = target.uid;
             this.inst(target.uid).attachments.push(item.uid);
           } else {
@@ -682,8 +710,14 @@ export class Game {
         } else {
           this.moveCard(item.uid, 'battlefield', { silent: true });
           const permanent = this.inst(item.uid);
+          permanent.kicked = item.kicked || 0;
           if (rules.entersTapped) permanent.tapped = true;
           if (rules.entersCounters) this.addCounters(item.uid, '+1/+1', rules.entersCounters, { silent: true });
+          if (rules.kickerCounters && item.kicked > 0) {
+            const spec = rules.kickerCounters;
+            const amount = spec.perKick ? spec.amount * item.kicked : spec.amount;
+            if (amount > 0) this.addCounters(item.uid, spec.type, amount, { silent: true });
+          }
         }
         this.log(`${item.name} entered the battlefield.`, { player: item.controller, type: 'permanent' });
         await this.fireEnterEvents(item.uid);
@@ -768,7 +802,12 @@ export class Game {
     const rules = analyzeCard(card);
     if (rules.triggers.etb?.length) {
       for (const trigger of rules.triggers.etb) {
-        await this.triggerToStack(inst.controller, uidValue, trigger.effects, `${card.name} — enters`, trigger.text);
+        if (trigger.kickedOnly && !(inst.kicked > 0)) continue;
+        if (trigger.perKick && !(inst.kicked > 0)) continue;
+        const effects = trigger.perKick
+          ? trigger.effects.map((effect) => (typeof effect.n === 'number' ? { ...effect, n: effect.n * inst.kicked } : effect))
+          : trigger.effects;
+        await this.triggerToStack(inst.controller, uidValue, effects, `${card.name} — enters`, trigger.text);
       }
     }
     if (isCreatureCard(card)) {
@@ -784,6 +823,7 @@ export class Game {
       const card = this.card(permanent.uid);
       const rules = analyzeCard(card);
       for (const trigger of rules.triggers.creatureETB || []) {
+        if (permanent.uid === uidValue && /\banother creature\b/i.test(trigger.clause || '')) continue;
         await this.triggerToStack(permanent.controller, permanent.uid, trigger.effects, `${card.name} — creature enters`, trigger.text);
       }
     }

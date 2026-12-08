@@ -16,6 +16,9 @@ const KEYWORDS = [
 ];
 
 const COLOR_WORDS = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G', colorless: 'C' };
+const KICKER_COST_RE = /\b(Multikicker|Kicker)\s*(?:—|–|-)?\s*((?:\{[^}]+\}\s*)+)/i;
+const KICKER_CONDITION_RE = /\bif\s+(?:~|this spell|it)\s+was kicked(?:\s+(one|two|three|four|five|twice|thrice|\d+|x)(?:\s+times?)?)?\s*,?\s*/i;
+const DAMAGE_INSTEAD_RE = /\bdeals?\s+(a|an|one|two|three|four|five|six|seven|eight|nine|ten|\d+|x)\s+damage\b[^.;]*\binstead\b/i;
 
 function cleanText(card) {
   let text = String(card.oracle_text || '');
@@ -337,12 +340,17 @@ function parseTrigger(paragraph, rules) {
   const match = paragraph.match(/^(when|whenever|at the beginning of)\b(.*?),\s*(.+)$/is);
   if (!match) return false;
   const clause = match[2].toLowerCase();
-  const effectText = match[3].trim().replace(/^if [^,]+,\s*/i, '');
-  const { effects, notes } = parseEffectText(effectText, { sourceIsSpell: false });
+  const rawEffectText = match[3].trim();
+  const kickedOnly = /^if\s+(?:~|it|this creature|this permanent)\s+was kicked/i.test(rawEffectText);
+  const perKick = /\bfor each time (?:~|it|this creature|this permanent) was kicked\b/i.test(rawEffectText);
+  const effectText = rawEffectText.replace(/^if [^,]+,\s*/i, '');
+  const parsed = parseEffectText(effectText, { sourceIsSpell: false });
+  const effects = perKick ? parsed.effects.map((effect) => ({ ...effect, perKick: true })) : parsed.effects;
+  const notes = parsed.notes;
   if (notes.length) rules.manualNotes.push(...notes);
   const types = [];
-  if (/enters the battlefield|enters tapped/.test(clause)) {
-    if (/\b(?:a|another|each) creature enters/.test(clause)) types.push('creatureETB');
+  if (/\benters\b/.test(clause)) {
+    if (/\b(?:a|another|each) creature enters\b/.test(clause)) types.push('creatureETB');
     else types.push('etb');
   }
   if (/\b(?:a|another) creature (?:you control )?dies\b/.test(clause)) types.push('creatureDies');
@@ -359,7 +367,7 @@ function parseTrigger(paragraph, rules) {
   if (/you gain life/.test(clause)) types.push('lifegain');
   if (/you draw a card/.test(clause)) types.push('draw');
   if (/an opponent draws a card/.test(clause)) types.push('opponentDraw');
-  if (/a land enters the battlefield/.test(clause)) types.push('landEnter');
+  if (/\ba land enters\b/.test(clause)) types.push('landEnter');
   if (/becomes tapped/.test(clause)) types.push('tapped');
   if (/is dealt damage/.test(clause)) types.push('damaged');
   if (/leaves the battlefield/.test(clause)) types.push('leaves');
@@ -374,6 +382,8 @@ function parseTrigger(paragraph, rules) {
       effects,
       text: paragraph,
       clause,
+      kickedOnly,
+      perKick,
       controllerOnly: !/each|an opponent|a creature|a land/.test(clause),
     });
   }
@@ -517,6 +527,61 @@ function parseActivated(paragraph, rules) {
   return false;
 }
 
+function parseKicker(text) {
+  const match = String(text || '').match(KICKER_COST_RE);
+  if (!match) return null;
+  return {
+    type: /^multi/i.test(match[1]) ? 'multi' : 'single',
+    cost: match[2].replace(/\s+/g, ''),
+    text: match[0].trim(),
+  };
+}
+
+function counterTypeLabel(raw) {
+  const value = String(raw || '').trim().toLowerCase();
+  if (value.includes('+1/+1')) return '+1/+1';
+  if (value.includes('-1/-1')) return '-1/-1';
+  if (value.includes('loyalty')) return 'loyalty';
+  if (value.includes('charge')) return 'charge';
+  return value.replace(/\s+/g, ' ');
+}
+
+function parseKickerCounters(text) {
+  const source = '(?:~|this creature|this permanent|this artifact|it)';
+  const kicked = '(?:~|it|this creature|this permanent|this artifact|this spell)';
+  const amount = '(a|an|one|two|three|four|five|six|seven|eight|nine|ten|\\d+)';
+  const perKick = text.match(new RegExp(`${source} enters(?: the battlefield)? with ${amount} ([^.,]+?) counters? on it for each time ${kicked} was kicked`, 'i'));
+  if (perKick) return { amount: numberFromWord(perKick[1], 1), type: counterTypeLabel(perKick[2]), perKick: true };
+  const single = text.match(new RegExp(`${source} enters(?: the battlefield)? with ${amount} ([^.,]+?) counters? on it if ${kicked} was kicked`, 'i'))
+    || text.match(new RegExp(`if ${kicked} was kicked,? ${source} enters(?: the battlefield)? with ${amount} ([^.,]+?) counters? on it`, 'i'));
+  if (single) return { amount: numberFromWord(single[1], 1), type: counterTypeLabel(single[2]), perKick: false };
+  return null;
+}
+
+function splitKickedText(paragraph) {
+  const match = String(paragraph || '').match(KICKER_CONDITION_RE);
+  if (!match) return null;
+  const countWord = match[1];
+  const count = /^twice$/i.test(countWord || '') ? 2
+    : /^thrice$/i.test(countWord || '') ? 3
+      : countWord ? numberFromWord(countWord, 1) : 1;
+  return {
+    base: paragraph.slice(0, match.index).trim(),
+    kicked: paragraph.slice(match.index + match[0].length).trim(),
+    minKicks: typeof count === 'number' ? Math.max(1, count) : 1,
+  };
+}
+
+function markKickedEffects(effects, { minKicks = 1, instead = false, perKick = false } = {}) {
+  return (effects || []).map((effect) => ({
+    ...effect,
+    kickedOnly: true,
+    minKicks,
+    instead,
+    perKick,
+  }));
+}
+
 export function analyzeCard(card) {
   if (card.__rules) return card.__rules;
   const text = cleanText(card);
@@ -544,6 +609,9 @@ export function analyzeCard(card) {
     },
     activated: [],
     spell: [],
+    kickedSpell: [],
+    kicker: parseKicker(text),
+    kickerCounters: parseKickerCounters(text),
     entersTapped: /~ enters the battlefield tapped/i.test(text),
     entersCounters: 0,
     isAura: false,
@@ -553,11 +621,13 @@ export function analyzeCard(card) {
     manual: false,
   };
 
-  const counters = text.match(/~ enters the battlefield with (.+?) \+1\/\+1 counters?/i);
+  const counters = !rules.kickerCounters && text.match(/~ enters the battlefield with (.+?) \+1\/\+1 counters?/i);
   if (counters) rules.entersCounters = numberFromWord(counters[1].split(' ')[0], 1);
 
   const isSpell = isInstantCard(card) || isSorceryCard(card);
   for (const paragraph of paragraphs) {
+    if (/^\s*(?:multi)?kicker\b/i.test(paragraph)) continue;
+    if (rules.kickerCounters && /counters? on it/i.test(paragraph) && /kicked/i.test(paragraph)) continue;
     if (/^(when|whenever|at the beginning of)\b/i.test(paragraph)) {
       parseTrigger(paragraph, rules);
       continue;
@@ -565,9 +635,29 @@ export function analyzeCard(card) {
     if (parseActivated(paragraph, rules)) continue;
     if (!isSpell && parseStatics(paragraph, rules, card)) continue;
     if (isSpell) {
-      const { effects, notes } = parseEffectText(paragraph, { sourceIsSpell: true });
-      rules.spell.push(...effects);
-      if (notes.length) rules.manualNotes.push(...notes);
+      const perKick = /\bfor each time (?:~|it|this spell) was kicked\b/i.test(paragraph);
+      const split = perKick ? null : splitKickedText(paragraph);
+      if (perKick) {
+        const { effects, notes } = parseEffectText(paragraph, { sourceIsSpell: true });
+        rules.kickedSpell.push(...markKickedEffects(effects, { minKicks: 1, perKick: true }));
+        if (notes.length) rules.manualNotes.push(...notes);
+      } else if (split) {
+        if (split.base) {
+          const { effects, notes } = parseEffectText(split.base, { sourceIsSpell: true });
+          rules.spell.push(...effects);
+          if (notes.length) rules.manualNotes.push(...notes);
+        }
+        if (split.kicked) {
+          const instead = /\binstead\b/i.test(split.kicked);
+          const { effects, notes } = parseEffectText(split.kicked, { sourceIsSpell: true });
+          rules.kickedSpell.push(...markKickedEffects(effects, { minKicks: split.minKicks, instead }));
+          if (notes.length && !DAMAGE_INSTEAD_RE.test(split.kicked)) rules.manualNotes.push(...notes);
+        }
+      } else {
+        const { effects, notes } = parseEffectText(paragraph, { sourceIsSpell: true });
+        rules.spell.push(...effects);
+        if (notes.length) rules.manualNotes.push(...notes);
+      }
     } else if (/^(flying|reach|trample|first strike|double strike|deathtouch|lifelink|vigilance|haste|menace|defender|indestructible|hexproof|shroud|flash|prowess|ward|protection)\b/i.test(paragraph)) {
       // Pure keyword line, already captured.
     } else if (paragraph.length > 2) {
@@ -576,7 +666,8 @@ export function analyzeCard(card) {
   }
 
   rules.spell.sort((a, b) => (a.index || 0) - (b.index || 0));
-  rules.manual = rules.manualNotes.length > 0 || Object.values(rules.triggers).some((list) => list.some((trigger) => trigger.effects.some((e) => e.k === 'manual'))) || rules.spell.some((e) => e.k === 'manual');
+  rules.kickedSpell.sort((a, b) => (a.index || 0) - (b.index || 0));
+  rules.manual = rules.manualNotes.length > 0 || Object.values(rules.triggers).some((list) => list.some((trigger) => trigger.effects.some((e) => e.k === 'manual'))) || rules.spell.some((e) => e.k === 'manual') || rules.kickedSpell.some((e) => e.k === 'manual' && !DAMAGE_INSTEAD_RE.test(e.text || ''));
   Object.defineProperty(card, '__rules', { value: rules, enumerable: false, configurable: true });
   return rules;
 }
@@ -652,4 +743,35 @@ export function effectLabel(effect) {
 
 export function summarizeEffects(effects) {
   return (effects || []).filter((e) => e.k !== 'manual').map(effectLabel).join(' · ');
+}
+
+function scaleKickedEffect(effect, kicks) {
+  if (!effect?.perKick || kicks <= 1) return effect;
+  const scaled = { ...effect };
+  if (typeof scaled.n === 'number') scaled.n *= kicks;
+  return scaled;
+}
+
+export function effectsForCast(rules, kicks = 0) {
+  const base = rules?.spell || [];
+  let effects = base.map((effect) => ({ ...effect }));
+  if (kicks <= 0) return effects;
+  for (const raw of rules?.kickedSpell || []) {
+    if ((raw.minKicks || 1) > kicks) continue;
+    const effect = scaleKickedEffect(raw, kicks);
+    if (effect.k === 'manual' && effects.some((existing) => existing.k === 'damage')) {
+      // "…deals 4 damage instead." inherits the base spell's target.
+      const damageInstead = String(effect.text || '').match(DAMAGE_INSTEAD_RE);
+      if (damageInstead) {
+        const n = numberFromWord(damageInstead[1], 1);
+        effects = effects.map((existing) => (existing.k === 'damage' ? { ...existing, n } : existing));
+        continue;
+      }
+    }
+    if (effect.instead && effects.some((existing) => existing.k === effect.k)) {
+      effects = effects.filter((existing) => existing.k !== effect.k);
+    }
+    effects.push(effect);
+  }
+  return effects;
 }

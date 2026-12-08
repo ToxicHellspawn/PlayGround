@@ -7,7 +7,7 @@ import {
   clearGameState, matById, matBackground, saveGameState, sleeveBackground, sleeveById,
 } from './assets.js';
 import { Game, PHASE_LABELS, createDemoState, createGameState } from './engine.js';
-import { analyzeCard, requirementsFor, summarizeEffects } from './effects.js';
+import { analyzeCard, effectsForCast, requirementsFor, summarizeEffects } from './effects.js';
 import { deckStats, getDemoDeck, mainDeckCount, withAutoCommander } from './decks.js';
 
 function cardTypeLine(card) {
@@ -18,6 +18,17 @@ function effectList(card) {
   const rules = analyzeCard(card);
   const rows = [];
   if (rules.spell.length) rows.push({ label: 'Spell', value: summarizeEffects(rules.spell) });
+  if (rules.kicker) rows.push({ label: rules.kicker.type === 'multi' ? 'Multikicker' : 'Kicker', value: `extra ${rules.kicker.cost}` });
+  if (rules.kickedSpell.length) {
+    const kickedSummary = summarizeEffects(rules.kickedSpell)
+      || rules.kickedSpell.map((effect) => String(effect.text || '').replace(/\s+/g, ' ').trim()).filter(Boolean).join(' · ')
+      || 'enhanced effect';
+    rows.push({ label: 'If kicked', value: kickedSummary });
+  }
+  if (rules.kickerCounters) {
+    const spec = rules.kickerCounters;
+    rows.push({ label: 'If kicked', value: `enters with ${spec.amount}${spec.perKick ? ' per kick' : ''} ${spec.type} counter${spec.amount === 1 && !spec.perKick ? '' : 's'}` });
+  }
   for (const [type, triggers] of Object.entries(rules.triggers || {})) {
     for (const trigger of triggers) {
       const summary = summarizeEffects(trigger.effects);
@@ -574,20 +585,48 @@ Object.assign(UI.prototype, {
     if (!inst || !card) return;
     const state = this.game.state;
     const rules = analyzeCard(card);
-    const cost = this.game.costFor(inst);
-    const costDisplay = this.game.costDisplay(inst);
     const isInstant = /\binstant\b/i.test(card.type_line || '');
     const hasFlash = rules.keywords.includes('flash');
     const active = state.active;
     const timing = isInstant || hasFlash || (inst.controller === active && ['main1', 'main2'].includes(state.phase) && !state.stack.length);
-    const payment = this.game.findPayment(inst.controller, cost, 0);
-    const reqs = requirementsFor(rules.spell);
-    const body = `
+    const kicker = rules.kicker;
+    const maxKicks = kicker ? (kicker.type === 'multi' ? 20 : 1) : 0;
+    let kicks = 0;
+
+    const kickerRow = () => {
+      if (!kicker) return '';
+      const extra = kicker.type === 'multi' ? ' each' : '';
+      if (kicker.type === 'multi') {
+        return `
+          <div class="cast-kicker">
+            <div class="kicker-label">Multikicker ${renderMana(kicker.cost)}<span>${extra}</span></div>
+            <div class="kicker-stepper">
+              <button class="icon-btn" data-kick-delta="-1" ${kicks <= 0 ? 'disabled' : ''} title="Kick one fewer time" aria-label="Kick one fewer time">${icon('minus', 15)}</button>
+              <b>${kicks}</b>
+              <button class="icon-btn" data-kick-delta="1" ${kicks >= maxKicks ? 'disabled' : ''} title="Kick one more time" aria-label="Kick one more time">${icon('plus', 15)}</button>
+            </div>
+          </div>`;
+      }
+      return `
+        <label class="cast-kicker kicker-toggle">
+          <span class="kicker-label">Kick ${renderMana(kicker.cost)}</span>
+          <input type="checkbox" data-kick-toggle ${kicks > 0 ? 'checked' : ''}>
+        </label>`;
+    };
+
+    const renderBody = () => {
+      const cost = this.game.costFor(inst, kicks);
+      const costDisplay = this.game.costDisplay(inst, kicks);
+      const payment = this.game.findPayment(inst.controller, cost, 0);
+      const reqs = requirementsFor(effectsForCast(rules, kicks));
+      const kickedNote = kicks > 1 ? ` (kicked ${kicks} times)` : kicks === 1 ? ' (kicked)' : '';
+      return `
       <div class="cast-layout">
         <div class="action-preview">${this.renderCard(inst, { context: 'preview', preview: true })}</div>
         <div class="cast-info">
           ${cardDetailHtml(card, inst, this.game)}
           <div class="cast-cost-row"><span>Cost</span><b>${costDisplay ? renderMana(costDisplay) : 'Free'}</b></div>
+          ${kickerRow()}
           <div class="cast-status ${timing ? 'is-ok' : 'is-bad'}">
             ${icon(timing ? 'check' : 'alert', 15)}
             ${timing ? (reqs.length ? `Choose ${reqs.length} target${reqs.length === 1 ? '' : 's'} when you cast.` : 'Ready to cast.') : 'You cannot cast this right now.'}
@@ -598,24 +637,47 @@ Object.assign(UI.prototype, {
           </div>
           ${inst.commander ? `<div class="cast-tax">${icon('crown', 14)} Commander tax: +{${state.players[inst.controller].commanderTax?.[card.key] || 0}} generic.</div>` : ''}
           <div class="cast-actions">
-            <button class="btn btn-primary" data-cast="1" ${timing && payment ? '' : 'disabled'}>${icon('play', 16)} Cast ${esc(card.name)}</button>
+            <button class="btn btn-primary" data-cast="1" ${timing && payment ? '' : 'disabled'}>${icon('play', 16)} Cast ${esc(card.name)}${kickedNote}</button>
             <button class="btn btn-ghost" data-cancel="1">Cancel</button>
           </div>
         </div>
       </div>`;
-    const modal = this.openModal({ title: `Cast ${card.name}`, body, size: 'wide', kind: 'cast' });
-    modal.el.querySelector('[data-cast]')?.addEventListener('click', async () => {
-      modal.close();
-      const result = await this.game.cast(uid);
-      if (!result?.ok) {
-        if (!result?.cancelled) this.toast(result?.reason || 'The spell could not be cast.', { type: 'error' });
-      } else {
-        this.sound('play');
-      }
-      this.render();
-      this.persist();
-    });
-    modal.el.querySelector('[data-cancel]')?.addEventListener('click', () => modal.close());
+    };
+
+    const modal = this.openModal({ title: `Cast ${card.name}`, body: renderBody(), size: 'wide', kind: 'cast' });
+
+    const bind = () => {
+      modal.el.querySelector('[data-cast]')?.addEventListener('click', async () => {
+        modal.close();
+        const result = await this.game.cast(uid, { kickerCount: kicks, kicked: kicks > 0 });
+        if (!result?.ok) {
+          if (!result?.cancelled) this.toast(result?.reason || 'The spell could not be cast.', { type: 'error' });
+        } else {
+          this.sound('play');
+        }
+        this.render();
+        this.persist();
+      });
+      modal.el.querySelector('[data-cancel]')?.addEventListener('click', () => modal.close());
+      modal.el.querySelectorAll('[data-kick-delta]').forEach((button) => {
+        button.addEventListener('click', () => {
+          const next = Math.max(0, Math.min(maxKicks, kicks + Number(button.dataset.kickDelta)));
+          if (next === kicks) return;
+          kicks = next;
+          refresh();
+        });
+      });
+      modal.el.querySelector('[data-kick-toggle]')?.addEventListener('change', (event) => {
+        kicks = event.target.checked ? 1 : 0;
+        refresh();
+      });
+    };
+    const refresh = () => {
+      const bodyEl = modal.el.querySelector('.modal-body');
+      if (bodyEl) bodyEl.innerHTML = renderBody();
+      bind();
+    };
+    bind();
   },
 
   async moveManual(uid, zone, opts = {}) {
@@ -938,6 +1000,7 @@ Object.assign(UI.prototype, {
             <li><b>Play a land</b> by clicking it in your hand and choosing Play land.</li>
             <li><b>Tap lands</b> for mana. Auto-tap handles payments when you cast.</li>
             <li><b>Cast spells</b> from your hand. Spells go on the stack so opponents can respond.</li>
+            <li><b>Kick spells</b> that have kicker or multikicker using the extra-cost control in the cast window.</li>
             <li><b>Enter combat</b>, choose attackers, then let the defender assign blockers.</li>
           </ol>
         </div>
