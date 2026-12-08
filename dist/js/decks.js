@@ -133,11 +133,29 @@ export function canBeCommander(card) {
   return (/legendary/i.test(type) && /creature/i.test(type)) || /can be your commander/i.test(oracle);
 }
 
+export function mainDeckCount(deck) {
+  return (Array.isArray(deck?.entries) ? deck.entries : [])
+    .reduce((total, entry) => total + Math.max(1, Number(entry?.count) || 1), 0);
+}
+
+// Older or badly parsed lists sometimes put the whole deck in the command zone.
+// Keep the first commander there and move the rest back into the library.
+function repairDeckZones(deck) {
+  const entries = Array.isArray(deck.entries) ? deck.entries : [];
+  const commander = Array.isArray(deck.commander) ? deck.commander : [];
+  if (!entries.length && commander.length > 1) {
+    const [lead, ...rest] = commander;
+    return { ...deck, entries: rest, commander: [lead] };
+  }
+  return { ...deck, entries, commander };
+}
+
 // Every deck plays as a commander deck. If the list did not name a commander,
 // promote the best legendary creature (or the biggest creature as a house rule).
 export function withAutoCommander(deck, carddb) {
   if (!deck) return deck;
-  if ((deck.commander || []).length) return deck;
+  deck = repairDeckZones(deck);
+  if (deck.commander.length) return deck;
   const entries = (deck.entries || []).filter((entry) => Number(entry.count) > 0);
   if (!entries.length) return deck;
   let best = null;
@@ -288,7 +306,7 @@ function parseCsvDeck(text) {
   return { entries, commander, sideboard };
 }
 
-const SECTION_RE = /^(?:\/\/\s*)?(commander|commanders|deck|mainboard|main deck|sideboard|side board|maybeboard|maybe board|companion|tokens?|about|description)\s*:?\s*$/i;
+const SECTION_RE = /^(?:\/\/\s*)?(commander|commanders|deck|mainboard|main deck|sideboard|side board|maybeboard|maybe board|companion|tokens?|about|description|creatures?|instants?|sorcer(?:y|ies)|artifacts?|enchantments?|planeswalkers?|battles?|lands?|spells?|permanents?|other)\s*(?:\(\d+\))?\s*:?\s*$/i;
 
 export function parseManaBox(text, fallbackName = 'Imported Deck') {
   const raw = String(text || '').replace(/^\uFEFF/, '');
@@ -320,9 +338,9 @@ export function parseManaBox(text, fallbackName = 'Imported Deck') {
     if (/^(#|\/\/)/.test(original)) {
       const label = original.replace(/^(\/\/|#)\s*/, '').trim();
       if (/^commander/i.test(label)) section = 'commander';
-      else if (/^side/i.test(label)) section = 'sideboard';
-      else if (/^(deck|main|mainboard)/i.test(label)) section = 'main';
-      else if (/^maybe/i.test(label)) section = 'sideboard';
+      else if (/^side|^maybe|^companion/i.test(label)) section = 'sideboard';
+      else if (/^(tokens?|about|description|notes?)/i.test(label)) { /* non-card notes */ }
+      else section = 'main';
       continue;
     }
     const sectionMatch = original.match(SECTION_RE);

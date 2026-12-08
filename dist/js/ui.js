@@ -6,7 +6,7 @@ import {
 } from './util.js';
 import { icon } from './icons.js';
 import {
-  ASSETS, DEFAULT_MATS, DEFAULT_SLEEVES, MATS, SLEEVES, loadGameState, matBackground,
+  ASSETS, DEFAULT_MATS, DEFAULT_SLEEVES, MATS, SLEEVES, clearGameState, loadGameState, matBackground,
   matById, saveGameState, saveUploadedAsset, sleeveAccent, sleeveBackground, sleeveById,
 } from './assets.js';
 import {
@@ -44,6 +44,13 @@ function writeJson(key, value) {
   } catch {
     // Storage can be unavailable in private browsing.
   }
+}
+
+function canResumeState(state) {
+  if (!state || !Array.isArray(state.players)) return false;
+  if (state.winner != null) return false;
+  if (!state.started && state.players.filter((player) => !player.lost).length < 2) return false;
+  return true;
 }
 
 function firstInitial(name) {
@@ -120,7 +127,9 @@ export class UI {
   }
 
   async init() {
-    this.savedState = await loadGameState().catch(() => null);
+    const saved = await loadGameState().catch(() => null);
+    this.savedState = canResumeState(saved) ? saved : null;
+    if (saved && !this.savedState) clearGameState().catch(() => {});
     this.render();
     this.bindEvents();
     this.preloadDemo();
@@ -497,6 +506,8 @@ export class UI {
     if (state.winner != null && !this._winnerAnnounced) {
       this._winnerAnnounced = true;
       this.sound('win');
+      this.savedState = null;
+      clearGameState().catch(() => {});
     }
     if (state.winner == null) this._winnerAnnounced = false;
   }

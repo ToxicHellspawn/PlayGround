@@ -8,7 +8,7 @@ import {
 } from './assets.js';
 import { Game, PHASE_LABELS, createDemoState, createGameState } from './engine.js';
 import { analyzeCard, requirementsFor, summarizeEffects } from './effects.js';
-import { deckStats, getDemoDeck, withAutoCommander } from './decks.js';
+import { deckStats, getDemoDeck, mainDeckCount, withAutoCommander } from './decks.js';
 
 function cardTypeLine(card) {
   return esc(card?.type_line || '');
@@ -120,10 +120,24 @@ Object.assign(UI.prototype, {
     if (this._starting) return;
     this._starting = true;
     try {
-      this.setup.players = this.setup.players.map((player) => ({
-        ...player,
-        deck: withAutoCommander(player.deck, this.carddb),
-      }));
+      const demoIds = ['crimson-rush', 'verdant-pact', 'tidebound-court', 'radiant-choir'];
+      const repaired = [];
+      this.setup.players = this.setup.players.map((player, index) => {
+        const deck = withAutoCommander(player.deck, this.carddb);
+        if (deck && mainDeckCount(deck) >= 7) return { ...player, deck };
+        const fallback = getDemoDeck(demoIds[index % demoIds.length]);
+        repaired.push(`${player.name || `Seat ${index + 1}`} (${deck?.name || 'no deck'})`);
+        return {
+          ...player,
+          deck: withAutoCommander(fallback, this.carddb),
+          deckId: `demo:${fallback.id}`,
+          deckName: fallback.name,
+        };
+      });
+      if (repaired.length) {
+        this.saveSetup();
+        this.toast(`Deck too small to deal an opening hand — using a demo deck for ${repaired.join(', ')}.`, { type: 'error' });
+      }
       const players = this.setup.players.slice(0, this.setup.playerCount);
       if (players.some((player) => !player.deck)) {
         this.toast('Every seat needs a deck.', { type: 'error' });
@@ -178,6 +192,14 @@ Object.assign(UI.prototype, {
     try {
       const state = this.savedState;
       if (!state) return;
+      if (state.winner != null || (!state.started && state.players.filter((player) => !player.lost).length < 2)) {
+        await clearGameState().catch(() => {});
+        this.savedState = null;
+        this.screen = 'setup';
+        this.render();
+        this.toast('That saved game is already over — set up a fresh table.', { type: 'error' });
+        return;
+      }
       for (const card of Object.values(state.cards || {})) this.carddb.put(card, false);
       this.game = new Game(state, {
         onChange: () => this.onGameChange(),
@@ -198,6 +220,8 @@ Object.assign(UI.prototype, {
 
   async newGame() {
     this.closeAllModals();
+    this.savedState = null;
+    clearGameState().catch(() => {});
     this.screen = 'setup';
     this.game = null;
     this.render();
@@ -206,13 +230,19 @@ Object.assign(UI.prototype, {
   persist() {
     if (!this.game) return;
     clearTimeout(this._persistTimer);
+    if (this.game.state.winner != null) {
+      this.savedState = null;
+      clearGameState().catch(() => {});
+      return;
+    }
     this._persistTimer = setTimeout(() => {
+      if (!this.game || this.game.state.winner != null) return;
       saveGameState(this.game.state).catch(() => {});
     }, 350);
   },
 
   async saveNow() {
-    if (!this.game) return;
+    if (!this.game || this.game.state.winner != null) return;
     await saveGameState(this.game.state);
     this.toast('Game saved.', { type: 'success' });
   },
