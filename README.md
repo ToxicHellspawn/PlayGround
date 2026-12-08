@@ -16,3 +16,37 @@
 - 👤 [Explore the creator's projects](https://go.ondev.store/ToxicHellspawn).
 - 🌍 [Create with OMGithub](https://go.ondev.store/).
 <!-- omgithub:readme:end -->
+
+## HELLSECTOR — Third-Person Demon Assault
+
+An original, self-contained browser game built with Three.js, procedural textures, and Web Audio. Fight through UEC Outpost 9, recover the red keycard, open the exit bulkhead, and reach the extraction pad. All art, audio, and code are original; no classic FPS assets are used.
+
+### Run
+
+The game uses ES modules, so serve the folder over HTTP:
+
+```bash
+python3 -m http.server 3002
+```
+
+Then open <http://localhost:3002/>.
+
+### Controls
+
+| Input | Action |
+| --- | --- |
+| `W A S D` | Move |
+| Mouse | Look / aim |
+| Left mouse | Fire |
+| `Shift` | Sprint |
+| `1` `2` `3` | Switch weapon |
+| `V` | Kick |
+| `E` | Use / open bulkhead |
+| `M` | Mute |
+| `Esc` | Pause |
+
+On touch devices, use the left stick to move, drag the right side to look, and the on-screen buttons to fire, kick, jump, and swap weapons.
+
+### Screenshots
+
+Visual checks are saved under `screenshots/` (ignored by git), with the latest desktop and mobile captures in `screenshots/final/`.

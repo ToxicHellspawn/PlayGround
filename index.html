@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0a0705">
+<title>HELLSECTOR — Third-Person Demon Assault</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%230a0705'/%3E%3Cpath d='M14 12h10v14h16V12h10v40H40V36H24v16H14z' fill='%238cff7a'/%3E%3Crect x='8' y='56' width='48' height='4' fill='%23c9a34e'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="game">
+  <canvas id="scene" aria-label="HELLSECTOR game viewport"></canvas>
+
+  <div id="vignette"></div>
+  <div id="grain"></div>
+  <div id="scanlines"></div>
+  <div id="damageFlash"></div>
+  <div id="pickupFlash"></div>
+  <div id="lightningFlash"></div>
+
+  <div id="crosshair" aria-hidden="true">
+    <i class="ch ch-t"></i><i class="ch ch-b"></i><i class="ch ch-l"></i><i class="ch ch-r"></i><i class="ch-dot"></i>
+  </div>
+  <div id="hitmarker" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+
+  <div id="hud" class="hidden">
+    <div class="hud-top">
+      <div class="objective-panel">
+        <div class="panel-notch"></div>
+        <div class="objective-label"><span class="live-dot"></span> CURRENT OBJECTIVE</div>
+        <div id="objectiveText">LOCATE THE RED KEYCARD</div>
+        <div id="objectiveSub">The exit bulkhead is sealed. Clear the outpost.</div>
+      </div>
+      <div class="hud-top-right">
+        <div class="kill-counter"><span class="label">DEMONS</span><span id="killCount">00</span><span class="slash">/</span><span id="killTotal">00</span></div>
+        <button id="muteBtn" class="icon-btn" aria-label="Toggle sound" title="Toggle sound (M)">
+          <span class="sound-on">♪</span><span class="sound-off">×</span>
+        </button>
+        <button id="pauseBtn" class="icon-btn pause-btn" aria-label="Pause game" title="Pause (Esc)">❚❚</button>
+      </div>
+    </div>
+
+    <div id="locationTag" class="location-tag">
+      <span id="locationIndex">E1M1</span>
+      <span class="loc-divider"></span>
+      <span id="locationName">DOCKING BAY 03</span>
+    </div>
+
+    <div id="toastStack" class="toast-stack" aria-live="polite"></div>
+    <div id="interactPrompt" class="interact-prompt hidden"><kbd>E</kbd><span id="interactText">OPEN BULKHEAD</span></div>
+    <div id="mouseHint" class="mouse-hint hidden">CLICK TO CAPTURE MOUSE &nbsp;·&nbsp; ESC TO PAUSE</div>
+
+    <div class="statusbar" id="statusbar">
+      <div class="portrait-frame">
+        <div class="portrait-scan"></div>
+        <canvas id="faceCanvas" width="96" height="104"></canvas>
+        <div id="portraitFlash" class="portrait-flash"></div>
+      </div>
+
+      <div class="status-cell armor-cell">
+        <div class="stat-label">ARMOR</div>
+        <div class="stat-value" id="armorVal">0</div>
+        <div class="stat-bar"><i id="armorBar"></i></div>
+      </div>
+
+      <div class="status-cell health-cell">
+        <div class="stat-label">HEALTH</div>
+        <div class="stat-value" id="healthVal">100</div>
+        <div class="stat-bar"><i id="healthBar"></i></div>
+      </div>
+
+      <div class="weapons-cell">
+        <div class="weapon-slots" id="weaponSlots">
+          <button class="weapon-slot selected" data-weapon="1" aria-label="Pistol"><span class="slot-num">1</span><span class="slot-name">PISTOL</span></button>
+          <button class="weapon-slot locked" data-weapon="2" aria-label="Shotgun"><span class="slot-num">2</span><span class="slot-name">SHOTGUN</span></button>
+          <button class="weapon-slot locked" data-weapon="3" aria-label="Chaingun"><span class="slot-num">3</span><span class="slot-name">CHAINGUN</span></button>
+        </div>
+        <div class="ammo-line">
+          <span class="ammo-label" id="weaponName">PISTOL</span>
+          <span class="ammo-value" id="ammoVal">80</span>
+          <span class="ammo-type" id="ammoType">BULLETS</span>
+        </div>
+      </div>
+
+      <div id="keyIndicator" class="key-indicator locked" title="Red keycard">
+        <div class="key-card"><i></i></div>
+        <span>RED KEY</span>
+      </div>
+    </div>
+  </div>
+
+  <div id="touchControls" aria-hidden="true">
+    <div id="lookZone"></div>
+    <div id="joystick"><div id="joystickKnob"></div></div>
+    <div id="touchButtons">
+      <button id="btnMelee" class="touch-btn small">KICK</button>
+      <button id="btnJump" class="touch-btn small">JUMP</button>
+      <button id="btnSwitch" class="touch-btn small">SWAP</button>
+      <button id="btnFire" class="touch-btn fire">FIRE</button>
+    </div>
+  </div>
+
+  <div id="boot" class="screen boot">
+    <div class="boot-inner">
+      <div class="boot-brand">UEC // FIELD TERMINAL</div>
+      <div class="boot-log" id="bootLog">INITIALIZING OUTPOST LINK...</div>
+      <div class="boot-bar"><i id="bootBar"></i></div>
+      <div class="boot-small">SECTOR 09 · MARS · MILITARY CLEARANCE REQUIRED</div>
+    </div>
+  </div>
+
+  <div id="startScreen" class="screen start-screen hidden">
+    <div class="start-backdrop"></div>
+    <div class="start-grid">
+      <div class="start-left">
+        <div class="eyebrow"><span class="line"></span> UEC OUTPOST 9 // MARS <span class="line"></span></div>
+        <div class="title-block">
+          <div class="title-hell">HELL</div>
+          <div class="title-sector">SECTOR</div>
+          <div class="title-rule"></div>
+        </div>
+        <div class="episode-line"><span class="ep-badge">E1M1</span> <span>THE DESCENT</span></div>
+        <p class="tagline">A third-person descent into the UEC outpost.<br>The gate is sealed. The crew is gone. Something else is home.</p>
+        <button id="startBtn" class="start-btn" aria-label="Start Game"><span class="start-chev">▸</span> START GAME <span class="start-sub">CLICK / TAP TO DEPLOY</span></button>
+        <div class="start-note">A love letter to 90s demon shooters. Original code, art, audio.</div>
+      </div>
+      <div class="start-right">
+        <div class="dossier">
+          <div class="dossier-head"><span>MISSION DOSSIER</span><span class="blink">● REC</span></div>
+          <div class="dossier-body">
+            <div class="dossier-row"><span>SUBJECT</span><strong>RANGER / M-09</strong></div>
+            <div class="dossier-row"><span>LOCATION</span><strong>UEC OUTPOST 9</strong></div>
+            <div class="dossier-row"><span>HOSTILES</span><strong>UNKNOWN / MANY</strong></div>
+            <div class="dossier-row"><span>ORDERS</span><strong>RECOVER KEYCARD. EXTRACT.</strong></div>
+            <div class="dossier-brief">Outpost telemetry went dark at 0300. Last transmission: <em>"They came up through the drill shaft."</em> You are the only response team left.</div>
+          </div>
+          <div class="controls">
+            <div class="controls-title">FIELD CONTROLS</div>
+            <div class="control-grid">
+              <div><kbd>W A S D</kbd><span>MOVE</span></div>
+              <div><kbd>MOUSE</kbd><span>LOOK / AIM</span></div>
+              <div><kbd>LMB</kbd><span>FIRE</span></div>
+              <div><kbd>SHIFT</kbd><span>SPRINT</span></div>
+              <div><kbd>1 2 3</kbd><span>WEAPONS</span></div>
+              <div><kbd>V</kbd><span>KICK</span></div>
+              <div><kbd>E</kbd><span>USE</span></div>
+              <div><kbd>ESC</kbd><span>PAUSE</span></div>
+            </div>
+            <div class="touch-note">On phone or tablet: left stick moves, drag right side to look, FIRE to shoot.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="start-foot">NO DOOM ASSETS USED · MADE FOR THE WEB · v1.0</div>
+  </div>
+
+  <div id="pauseScreen" class="screen pause-screen hidden">
+    <div class="pause-card">
+      <div class="pause-kicker">UEC FIELD LINK // SUSPENDED</div>
+      <h2>PAUSED</h2>
+      <div class="pause-actions">
+        <button id="resumeBtn" class="menu-btn primary">RESUME</button>
+        <button id="restartBtn" class="menu-btn">RESTART LEVEL</button>
+        <button id="quitBtn" class="menu-btn">QUIT TO TITLE</button>
+      </div>
+      <div class="pause-stats">
+        <div><span>HEALTH</span><strong id="pauseHealth">100</strong></div>
+        <div><span>KILLS</span><strong id="pauseKills">0</strong></div>
+        <div><span>TIME</span><strong id="pauseTime">00:00</strong></div>
+      </div>
+      <div class="pause-tip">TIP // The shotgun shreds imps at close range. Explosive barrels love company.</div>
+    </div>
+  </div>
+
+  <div id="deathScreen" class="screen end-screen death-screen hidden">
+    <div class="end-card">
+      <div class="end-kicker">VITAL SIGNS LOST</div>
+      <h2 class="dead-title">YOU DIED</h2>
+      <p id="deathMessage">The outpost claims another marine.</p>
+      <div class="end-stats">
+        <div><span>KILLS</span><strong id="deathKills">0</strong></div>
+        <div><span>TIME</span><strong id="deathTime">00:00</strong></div>
+        <div><span>CAUSE</span><strong id="deathCause">UNKNOWN</strong></div>
+      </div>
+      <button id="deathRestart" class="start-btn compact"><span class="start-chev">▸</span> RESTART LEVEL</button>
+      <button id="deathQuit" class="text-btn">QUIT TO TITLE</button>
+    </div>
+  </div>
+
+  <div id="winScreen" class="screen end-screen win-screen hidden">
+    <div class="end-card">
+      <div class="end-kicker">EXTRACTION CONFIRMED</div>
+      <h2 class="win-title">SECTOR CLEARED</h2>
+      <p>You made it out of UEC Outpost 9. The demons did not.</p>
+      <div class="rank-block"><span>RANK</span><strong id="winRank">S</strong></div>
+      <div class="end-stats">
+        <div><span>KILLS</span><strong id="winKills">0</strong></div>
+        <div><span>TIME</span><strong id="winTime">00:00</strong></div>
+        <div><span>SECRETS</span><strong id="winSecrets">0/2</strong></div>
+      </div>
+      <button id="winRestart" class="start-btn compact"><span class="start-chev">▸</span> PLAY AGAIN</button>
+    </div>
+  </div>
+
+  <div id="rotateNotice" class="rotate-notice"><div>↻</div><span>ROTATE DEVICE FOR BEST VIEW</span></div>
+</div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
