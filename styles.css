@@ -393,6 +393,8 @@ kbd {
   font-family: 'Share Tech Mono', monospace; font-size: 8px; color: #d9c49d; letter-spacing: .5px;
 }
 .touch-note { display: none; margin-top: 10px; font-size: 8.5px; line-height: 1.6; color: #7d6e54; letter-spacing: .4px; }
+.pad-note { margin-top: 7px; font-size: 8.5px; line-height: 1.6; color: #7d6e54; letter-spacing: .4px; }
+.pad-note.linked { color: #9fe08d; text-shadow: 0 0 8px rgba(100,255,130,0.22); }
 .start-foot { position: relative; padding: 0 6vw calc(18px + var(--safe-b)); font-size: 8px; letter-spacing: 2.6px; color: #4f4636; text-align: center; }
 
 .pause-screen, .end-screen {
@@ -427,6 +429,8 @@ kbd {
 .pause-stats span, .end-stats span { font-size: 8px; letter-spacing: 2px; color: #796b52; }
 .pause-stats strong, .end-stats strong { font-family: 'VT323', monospace; font-size: 28px; font-weight: 400; color: #e7d3a6; }
 .pause-tip { margin-top: 20px; font-size: 9px; letter-spacing: .6px; color: #6f624b; line-height: 1.6; }
+.pad-menu { display: none; margin-top: 14px; font-size: 8px; letter-spacing: 1.6px; color: #86a77a; }
+body.pad-connected .pad-menu { display: block; }
 .dead-title { color: #e2442d !important; text-shadow: 0 0 30px rgba(220,40,20,0.35), 0 4px 0 #2b0805 !important; }
 .win-title { color: #8dffa6 !important; text-shadow: 0 0 32px rgba(80,255,130,0.25), 0 4px 0 #0b2412 !important; }
 .end-card p { color: #9d8c6d; font-size: 11px; letter-spacing: .7px; line-height: 1.7; margin: -8px 0 8px; }

@@ -47,6 +47,26 @@ Then open <http://localhost:3002/>.
 
 On touch devices, use the left stick to move, drag the right side to look, and the on-screen buttons to fire, kick, jump, and swap weapons.
 
+### Controller
+
+Connect a standard gamepad (Xbox, PlayStation, Switch Pro, or similar) and press any button to link it.
+
+| Input | Action |
+| --- | --- |
+| Left stick | Move |
+| Right stick | Look / aim |
+| `RT` | Fire |
+| `LT` | Focus aim |
+| `A` | Jump / confirm |
+| `B` | Kick / back |
+| `X` | Use / open bulkhead |
+| `Y` | Cycle weapon |
+| `LB` / `RB` | Previous / next weapon |
+| `L3` (left-stick click) | Sprint |
+| `Start` / `View` | Pause / resume |
+
+The pause menu supports `A` resume, `X` restart, and `Y` quit. On death or victory, `A` restarts and `B` returns to the title. Haptic feedback is used for firing and damage when the browser exposes a vibration actuator.
+
 ### Screenshots
 
 Visual checks are saved under `screenshots/` (ignored by git), with the latest desktop and mobile captures in `screenshots/final/`.

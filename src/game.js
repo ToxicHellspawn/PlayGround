@@ -9,6 +9,7 @@ import { AudioEngine } from './audio.js';
 import { HUD } from './hud.js';
 import { Effects } from './effects.js';
 import { textures } from './textures.js';
+import { GamepadInput, PAD } from './gamepad.js';
 
 const WEAPONS = [
   { id: 'pistol', name: 'PISTOL', ammo: 'bullets', ammoType: 'BULLETS', damage: 13, pellets: 1, spread: 0.012, rate: 0.255, range: 75, sound: 'pistol', shake: 0.42 },
@@ -70,6 +71,10 @@ export class Game {
     this.camera.add(this.headlamp.target);
 
     this.hud = new HUD();
+    this.gamepad = new GamepadInput();
+    this.usingGamepad = false;
+    this.gamepad.onConnect = pad => this.onGamepadConnected(pad);
+    this.gamepad.onDisconnect = () => this.onGamepadDisconnected();
     this.audio = new AudioEngine();
     this.world = new World(this.scene);
     this.effects = new Effects(this.scene, this.renderer.getPixelRatio());
@@ -153,6 +158,7 @@ export class Game {
     this.spawnItems();
     this.refreshObjective();
     this.updateHudStatic();
+    this.updatePadNote(false);
     this.hud.setVisible(false);
     this.hud.setKey(false);
     this.hud.setCrosshair(false, true);
@@ -457,6 +463,7 @@ export class Game {
 
     this.canvas.addEventListener('contextmenu', e => e.preventDefault());
     this.canvas.addEventListener('mousedown', e => {
+      this.usingGamepad = false;
       if (this.state !== 'playing') return;
       if (e.button === 0) {
         if (!this.isTouch && !document.pointerLockElement) this.requestLock();
@@ -475,8 +482,10 @@ export class Game {
     window.addEventListener('mousemove', e => {
       if (this.state !== 'playing') return;
       if (document.pointerLockElement === this.canvas) {
+        this.usingGamepad = false;
         this.look(e.movementX, e.movementY, 0.00225);
       } else if (this.mouseLookDrag) {
+        this.usingGamepad = false;
         this.look(e.clientX - this.lastMouse.x, e.clientY - this.lastMouse.y, 0.0036);
         this.lastMouse.x = e.clientX;
         this.lastMouse.y = e.clientY;
@@ -563,9 +572,95 @@ export class Game {
     document.querySelector('#btnSwitch').addEventListener('pointerdown', e => { e.preventDefault(); if (this.state === 'playing') this.cycleWeapon(); });
 
     const touchStart = () => {
+      this.usingGamepad = false;
       if (this.isTouch) document.body.classList.add('touch');
     };
     window.addEventListener('touchstart', touchStart, { passive: true });
+  }
+
+  onGamepadConnected(pad) {
+    this.updatePadNote(true, pad);
+    document.body.classList.add('pad-connected');
+    if (this.state === 'playing' || this.state === 'paused') {
+      this.hud.toast('CONTROLLER LINKED // RT FIRE', 'good', 2.4);
+    }
+    // A pad can connect while the mouse hint is visible; controller users do
+    // not need pointer lock, so clear the prompt as soon as they touch it.
+    if (this.usingGamepad) this.hud.setMouseHint(false);
+  }
+
+  onGamepadDisconnected() {
+    this.updatePadNote(false);
+    document.body.classList.remove('pad-connected');
+    if (this.state === 'playing' || this.state === 'paused') {
+      this.hud.toast('CONTROLLER DISCONNECTED', 'bad', 2);
+    }
+  }
+
+  updatePadNote(connected, pad = null) {
+    const el = document.querySelector('#padNote');
+    if (!el) return;
+    el.classList.toggle('linked', !!connected);
+    if (connected) {
+      const name = String(pad?.id || 'CONTROLLER').replace(/\s*\(.*$/, '').trim().toUpperCase();
+      el.textContent = `GAMEPAD // ${name.slice(0, 30)} LINKED`;
+    } else {
+      el.textContent = 'GAMEPAD // A START · RT FIRE · X USE · START PAUSE';
+    }
+  }
+
+  useGamepadInput() {
+    if (this.usingGamepad) return;
+    this.usingGamepad = true;
+    this.hud.setMouseHint(false);
+    // Gamepad presses are a valid user gesture in most browsers; use the first
+    // one to unlock/start Web Audio without asking for an extra click.
+    this.audio.init();
+    if (this.audio.ctx && this.audio.ctx.state === 'suspended') this.audio.ctx.resume();
+  }
+
+  updateGamepad(dt) {
+    const pad = this.gamepad;
+    pad.poll();
+    if (!pad.connected) return;
+    if (pad.activity) this.useGamepadInput();
+
+    if (this.state === 'title') {
+      if (pad.justPressed(PAD.A) || pad.justPressed(PAD.MENU)) this.startGame(true);
+      return;
+    }
+
+    if (this.state === 'paused') {
+      if (pad.justPressed(PAD.A) || pad.justPressed(PAD.MENU) || pad.justPressed(PAD.B)) this.resume(true);
+      else if (pad.justPressed(PAD.X)) this.startGame(true);
+      else if (pad.justPressed(PAD.Y)) this.quitToTitle();
+      return;
+    }
+
+    if (this.state === 'dead' || this.state === 'won') {
+      if (pad.justPressed(PAD.A) || pad.justPressed(PAD.MENU)) this.startGame(true);
+      else if (pad.justPressed(PAD.B) || pad.justPressed(PAD.VIEW)) this.quitToTitle();
+      return;
+    }
+
+    if (this.state !== 'playing') return;
+
+    if (pad.justPressed(PAD.MENU) || pad.justPressed(PAD.VIEW)) {
+      this.pause();
+      return;
+    }
+
+    if (pad.justPressed(PAD.A)) this.jumpRequested = true;
+    if (pad.justPressed(PAD.B)) this.melee();
+    if (pad.justPressed(PAD.X)) this.interact();
+    if (pad.justPressed(PAD.Y) || pad.justPressed(PAD.RB) || pad.justPressed(PAD.RIGHT)) this.cycleWeapon(1);
+    if (pad.justPressed(PAD.LB) || pad.justPressed(PAD.LEFT)) this.cycleWeapon(-1);
+
+    const aimScale = pad.aim ? 0.52 : 1;
+    if (Math.abs(pad.lookX) > 0.001 || Math.abs(pad.lookY) > 0.001) {
+      this.player.yaw -= pad.lookX * 2.75 * aimScale * dt;
+      this.player.pitch = clamp(this.player.pitch - pad.lookY * 1.9 * aimScale * dt, -0.9, 0.72);
+    }
   }
 
   look(dx, dy, sens) {
@@ -584,7 +679,8 @@ export class Game {
     }
   }
 
-  startGame() {
+  startGame(fromGamepad = false) {
+    this.usingGamepad = fromGamepad;
     this.audio.init();
     if (this.audio.ctx && this.audio.ctx.state === 'suspended') this.audio.ctx.resume();
     this.hideScreens();
@@ -601,10 +697,13 @@ export class Game {
     this.lastZone = this.zone.id;
     this.hud.showLocation(this.zone);
     this.hud.toast('E1M1 // THE DESCENT', 'gold', 3);
-    this.mouseHintTimer = 1.4;
+    if (fromGamepad) this.hud.toast('PAD: RT FIRE // A JUMP // X USE // START PAUSE', 'good', 3.4);
+    this.mouseHintTimer = fromGamepad ? 0 : 1.4;
     this.attractAngle = 0;
-    if (!this.isTouch) setTimeout(() => { if (this.state === 'playing' && !document.pointerLockElement) this.hud.setMouseHint(true); }, 1100);
-    this.requestLock();
+    if (!this.isTouch && !fromGamepad) {
+      setTimeout(() => { if (this.state === 'playing' && !document.pointerLockElement) this.hud.setMouseHint(true); }, 1100);
+      this.requestLock();
+    }
     this.clock.getDelta();
   }
 
@@ -628,13 +727,14 @@ export class Game {
     if (document.pointerLockElement === this.canvas) document.exitPointerLock();
   }
 
-  resume() {
+  resume(fromGamepad = false) {
     if (this.state !== 'paused') return;
+    this.usingGamepad = fromGamepad;
     this.screens.pause.classList.add('hidden');
     this.state = 'playing';
     document.body.classList.add('in-play');
     this.audio.init();
-    this.requestLock();
+    if (!fromGamepad) this.requestLock();
     this.clock.getDelta();
   }
 
@@ -676,11 +776,12 @@ export class Game {
     this.audio.tone(220, 260, 0.06, 0.05, 'square');
   }
 
-  cycleWeapon() {
+  cycleWeapon(dir = 1) {
     const available = [...this.unlocked].sort((a, b) => a - b);
     if (!available.length) return;
     const idx = available.indexOf(this.currentWeapon);
-    this.selectWeapon(available[(idx + 1) % available.length]);
+    const next = (idx + dir + available.length) % available.length;
+    this.selectWeapon(available[next]);
   }
 
   die(cause) {
@@ -748,6 +849,7 @@ export class Game {
     requestAnimationFrame(() => this.loop());
     const dt = Math.min(0.05, this.clock.getDelta());
     this.time += dt;
+    this.updateGamepad(dt);
 
     if (this.state === 'playing') {
       this.elapsed += dt;
@@ -825,10 +927,12 @@ export class Game {
     if (this.keys.KeyA || this.keys.ArrowLeft) s -= 1;
     f -= this.joystick.y * 0.95;
     s += this.joystick.x;
+    f += this.gamepad.moveY;
+    s += this.gamepad.moveX;
     const len = Math.hypot(f, s);
     if (len > 1) { f /= len; s /= len; }
     const inAcid = this.world.isAcid(p.pos.x, p.pos.z);
-    const sprint = this.keys.ShiftLeft || this.keys.ShiftRight;
+    const sprint = this.keys.ShiftLeft || this.keys.ShiftRight || this.gamepad.sprint;
     const speed = (sprint ? 8.1 : 5.8) * (inAcid ? 0.62 : 1);
     const forward = new THREE.Vector3(-Math.sin(p.yaw), 0, -Math.cos(p.yaw));
     const right = new THREE.Vector3(Math.cos(p.yaw), 0, -Math.sin(p.yaw));
@@ -862,7 +966,8 @@ export class Game {
     this.marine.position.copy(p.pos);
     this.marine.rotation.y = p.yaw;
     const horizSpeed = Math.hypot(p.vel.x, p.vel.z);
-    animateMarine(this.marine, dt, horizSpeed, this.firing || this.fireCooldown > 0, p.pitch, this.firing);
+    const shooting = this.firing || this.gamepad.fire;
+    animateMarine(this.marine, dt, horizSpeed, shooting || this.fireCooldown > 0, p.pitch, shooting);
     this.marine.userData.shadow.position.y = -p.pos.y + 0.03;
     this.marine.visible = true;
 
@@ -928,7 +1033,8 @@ export class Game {
       this.camera.position.z += (Math.random() - 0.5) * sh;
       this.camera.rotation.z += (Math.random() - 0.5) * this.shake * 0.018;
     }
-    const targetFov = (window.innerHeight > window.innerWidth * 1.15 ? 74 : window.innerWidth < 700 ? 68 : 64) + (this.keys.ShiftLeft ? 2.5 : 0);
+    const targetFov = (window.innerHeight > window.innerWidth * 1.15 ? 74 : window.innerWidth < 700 ? 68 : 64) +
+      (this.keys.ShiftLeft || this.gamepad.sprint ? 2.5 : 0) - (this.gamepad.aim ? 4.5 : 0);
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 5);
     this.camera.updateProjectionMatrix();
     const close = this.camera.position.distanceTo(pivot) < 1.05;
@@ -969,7 +1075,7 @@ export class Game {
   }
 
   updateCombat(dt) {
-    if (this.firing && this.state === 'playing' && this.fireCooldown <= 0 && this.switchTimer <= 0) {
+    if ((this.firing || this.gamepad.fire) && this.state === 'playing' && this.fireCooldown <= 0 && this.switchTimer <= 0) {
       this.tryFire();
     }
   }
@@ -988,6 +1094,7 @@ export class Game {
     this.shake = Math.max(this.shake, def.shake);
     triggerMarineMuzzle(this.marine);
     this.audio.shoot(def.sound);
+    this.gamepad.rumble(def.id === 'shotgun' ? 0.55 : def.id === 'chaingun' ? 0.2 : 0.3, def.id === 'shotgun' ? 110 : 45);
     this.marine.updateMatrixWorld(true);
     const muzzleObj = this.marine.userData.weapon.userData.muzzle;
     const muzzle = new THREE.Vector3();
@@ -1106,6 +1213,7 @@ export class Game {
   melee() {
     if (this.meleeCooldown > 0 || this.state !== 'playing') return;
     this.meleeCooldown = 0.55;
+    this.gamepad.rumble(0.5, 90);
     this.marine.userData.kick = 1;
     this.cameraKick = 0.55;
     this.shake = Math.max(this.shake, 0.22);
@@ -1186,6 +1294,7 @@ export class Game {
     this.hud.flashDamage(dmg);
     this.hud.setPlayer(this.player.health, this.player.armor);
     this.audio.hurt();
+    this.gamepad.rumble(clamp(dmg / 22, 0.3, 0.9), 150);
     this.shake = Math.max(this.shake, clamp(dmg / 18, 0.35, 1.3));
     if (dmg > 4) {
       this.effects.bloodBurst(new THREE.Vector3(this.player.pos.x, this.player.pos.y + 1.1, this.player.pos.z), null, 6, 1.5);
@@ -1713,7 +1822,7 @@ export class Game {
     if (speed > 1.2 && this.player.grounded) {
       this.stepTimer -= dt;
       if (this.stepTimer <= 0) {
-        this.stepTimer = this.keys.ShiftLeft ? 0.31 : 0.42;
+        this.stepTimer = this.keys.ShiftLeft || this.keys.ShiftRight || this.gamepad.sprint ? 0.31 : 0.42;
         this.audio.step(this.panFor(this.player.pos.x, this.player.pos.z));
         if (Math.random() < 0.45) this.effects.spawnDust(new THREE.Vector3(this.player.pos.x, 0.05, this.player.pos.z), 0x8b7b60);
       }
